@@ -38,7 +38,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-import { getActiveMembers, DEFAULT_TEAMS, getTeams } from '../src/store/teamRepository.js';
+import { getActiveMembers, DEFAULT_TEAMS, getTeams } from '../src/state/repositories/teamRepository.js';
 import { calculatePlayerStats as calcStats } from '../src/services/playerStatsService.js';
 
 let passedTests = 0;
@@ -78,13 +78,13 @@ console.log('===================================================================
 console.log('GROUP 1: Part 1 — Profile Resume Card Removal');
 
 runTest('ProfileScreen.js does NOT import ResumeTaskCard or getMostRelevantActiveTask', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/main/ProfileScreen.js'), 'utf8');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/profile/ProfileScreen.js'), 'utf8');
   assert.strictEqual(code.includes('ResumeTaskCard'), false, 'ProfileScreen must NOT reference ResumeTaskCard');
   assert.strictEqual(code.includes('getMostRelevantActiveTask'), false, 'ProfileScreen must NOT reference getMostRelevantActiveTask');
 });
 
 runTest('ProfileScreen.js does NOT render "Pick Up Where You Left Off" banner', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/main/ProfileScreen.js'), 'utf8');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/profile/ProfileScreen.js'), 'utf8');
   assert.strictEqual(code.includes('Pick Up Where You Left Off'), false, 'Banner comment/text must not exist');
   assert.strictEqual(code.includes('activeTask'), false, 'activeTask state must not exist on ProfileScreen');
 });
@@ -95,14 +95,14 @@ runTest('ProfileScreen.js does NOT render "Pick Up Where You Left Off" banner', 
 console.log('\nGROUP 2: NativeWind Styling Compliance & Overlay Structure');
 
 runTest('TeamSquadBottomSheet.js exists and strictly uses NativeWind (0 StyleSheet.create)', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/components/tournament/TeamSquadBottomSheet.js'), 'utf8');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/tournaments/components/TeamSquadBottomSheet.js'), 'utf8');
   assert.ok(code.includes('export default function TeamSquadBottomSheet'), 'Component export must exist');
   assert.strictEqual(code.includes('StyleSheet.create'), false, 'Must NOT use StyleSheet.create');
   assert.ok(code.includes('className='), 'Must use className styling for NativeWind');
 });
 
 runTest('TeamSquadBottomSheet.js renders a nearly full-screen overlay with translucent scrim', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/components/tournament/TeamSquadBottomSheet.js'), 'utf8');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/tournaments/components/TeamSquadBottomSheet.js'), 'utf8');
   assert.ok(code.includes('statusBarTranslucent'), 'Must use statusBarTranslucent for full screen coverage');
   assert.ok(code.includes('bg-black/80'), 'Must use translucent dark scrim');
   assert.ok(code.includes('rounded-t-[28px]'), 'Must have rounded top overlay card');
@@ -110,8 +110,8 @@ runTest('TeamSquadBottomSheet.js renders a nearly full-screen overlay with trans
 });
 
 runTest('TournamentDetailScreen.js imports and renders TeamSquadBottomSheet', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/screens/tournament/TournamentDetailScreen.js'), 'utf8');
-  assert.ok(code.includes("import TeamSquadBottomSheet from '../../components/tournament/TeamSquadBottomSheet.js'"), 'Import statement must exist');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/tournaments/TournamentDetailScreen.js'), 'utf8');
+  assert.ok(code.includes("import TeamSquadBottomSheet from './components/TeamSquadBottomSheet.js'"), 'Import statement must exist');
   assert.ok(code.includes('<TeamSquadBottomSheet'), 'TeamSquadBottomSheet component must be rendered');
   assert.ok(code.includes('visible={Boolean(viewingSquadTeam)}'), 'visible prop must be wired to viewingSquadTeam');
   assert.ok(code.includes('team={viewingSquadTeam}'), 'team prop must be wired to viewingSquadTeam');
@@ -119,7 +119,7 @@ runTest('TournamentDetailScreen.js imports and renders TeamSquadBottomSheet', ()
 });
 
 runTest('TournamentDetailScreen.js intercepts Android back to dismiss overlay first', () => {
-  const code = fs.readFileSync(path.join(rootDir, 'src/screens/tournament/TournamentDetailScreen.js'), 'utf8');
+  const code = fs.readFileSync(path.join(rootDir, 'src/features/tournaments/TournamentDetailScreen.js'), 'utf8');
   assert.ok(code.includes('viewingSquadTeamRef.current'), 'viewingSquadTeamRef must track sheet visibility');
   assert.ok(code.includes('setViewingSquadTeam(null)'), 'Back press must dismiss sheet');
 });

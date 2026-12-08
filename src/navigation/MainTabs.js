@@ -3,14 +3,14 @@ import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme } from '../theme/ThemeContext';
+import { useTheme } from '../shared/theme/ThemeContext';
 
 // Import ALL our real Screens!
-import HomeScreen from '../main/HomeScreen';
-import MatchesScreen from '../main/MatchesScreen';
-import DiscoverScreen from '../main/DiscoverScreen';
-import ProfileScreen from '../main/ProfileScreen';
-import CreateScreen from '../main/CreateScreen'; // <-- IMPORTED THE REAL CREATE SCREEN
+import HomeScreen from '../features/home/HomeScreen';
+import MatchesScreen from '../features/matches/MatchesScreen';
+import DiscoverScreen from '../features/discover/DiscoverScreen';
+import ProfileScreen from '../features/profile/ProfileScreen';
+import CreateScreen from '../features/create/CreateScreen'; // <-- IMPORTED THE REAL CREATE SCREEN
 
 const Tab = createBottomTabNavigator();
 

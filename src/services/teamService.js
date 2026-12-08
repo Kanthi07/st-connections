@@ -4,7 +4,7 @@
  * Currently operates on frontend state. Can be swapped with real API calls later.
  */
 
-import { INITIAL_MOCK_TEAMS } from '../data/mockTeams.js';
+import { INITIAL_MOCK_TEAMS } from '../state/mocks/mockTeams.js';
 import { playerService } from './playerService.js';
 
 // In-memory frontend store of teams

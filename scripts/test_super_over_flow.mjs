@@ -42,7 +42,7 @@ function test(name, fn) {
 // -----------------------------------------------------------------------------
 console.log('GROUP 1: Codebase Reference Verification & JSX Safety');
 
-const liveScoringCode = fs.readFileSync('src/main/LiveScoringScreen.js', 'utf8');
+const liveScoringCode = fs.readFileSync('src/features/matches/LiveScoringScreen.js', 'utf8');
 
 test("No undeclared 'remainingBatters' in renderSuperOverSetupScreen", () => {
   // Find renderSuperOverSetupScreen block

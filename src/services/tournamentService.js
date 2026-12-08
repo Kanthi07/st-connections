@@ -15,8 +15,8 @@ import {
   getTournamentById,
   saveTournament,
   deleteTournament,
-} from '../store/tournamentRepository.js';
-import { getTeams, getTeamById } from '../store/teamRepository.js';
+} from '../state/repositories/tournamentRepository.js';
+import { getTeams, getTeamById } from '../state/repositories/teamRepository.js';
 
 /**
  * Convert cricket overs string/number (e.g., "19.3" or 19.3) to exact decimal overs.

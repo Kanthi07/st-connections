@@ -33,7 +33,7 @@ import {
   getTournaments,
   getTournamentById,
   saveTournament,
-} from '../src/store/tournamentRepository.js';
+} from '../src/state/repositories/tournamentRepository.js';
 
 let passedTests = 0;
 let totalTests = 0;

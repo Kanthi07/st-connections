@@ -23,7 +23,7 @@ async function runTests() {
     saveUser,
     updateUserProfile,
     DEFAULT_USERS
-  } = await import('../src/store/userRepository.js');
+  } = await import('../src/state/repositories/userRepository.js');
 
   // Test 1: Seed Users Initialized
   console.log('Test 1: Verify Seed Users exist (User A: Arjun, User B: Rahul)');
@@ -140,7 +140,7 @@ async function runTests() {
   // Test 7: Verify "Quick Test Accounts" is absent from LoginScreen.js
   console.log('\nTest 7: Verify Quick Test Accounts removed from LoginScreen.js');
   const fs = require('fs');
-  const loginCode = fs.readFileSync('src/screens/auth/LoginScreen.js', 'utf8');
+  const loginCode = fs.readFileSync('src/features/auth/LoginScreen.js', 'utf8');
   assert(!loginCode.includes('Quick Test Accounts'), 'Quick Test Accounts must be removed from LoginScreen');
   assert(!loginCode.includes('handleQuickLogin'), 'handleQuickLogin must be removed from LoginScreen');
   console.log('✅ Quick Test Accounts confirmed completely removed from LoginScreen.');

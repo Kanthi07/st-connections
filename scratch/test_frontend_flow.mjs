@@ -6,7 +6,7 @@
 
 import { playerService } from '../src/services/playerService.js';
 import { teamService } from '../src/services/teamService.js';
-import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../src/data/mockPlayers.js';
+import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../src/state/mocks/mockPlayers.js';
 
 let failedTests = 0;
 

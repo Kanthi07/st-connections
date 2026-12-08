@@ -17,8 +17,8 @@ if (typeof window === 'undefined') {
 }
 
 import { tournamentService } from '../src/services/tournamentService.js';
-import { getMostRelevantActiveTask } from '../src/utils/taskRecovery.js';
-import { getTournamentById, getTournaments, saveTournament } from '../src/store/tournamentRepository.js';
+import { getMostRelevantActiveTask } from '../src/shared/utils/taskRecovery.js';
+import { getTournamentById, getTournaments, saveTournament } from '../src/state/repositories/tournamentRepository.js';
 
 let passed = 0;
 let failed = 0;
@@ -246,14 +246,14 @@ async function runWorkflowRecoveryTests() {
   console.log('\nGROUP 5: Global Navigation Architecture & Back Handlers');
 
   const fs = await import('fs');
-  const tournDetailCode = fs.readFileSync('src/screens/tournament/TournamentDetailScreen.js', 'utf8');
-  const myTournamentsCode = fs.readFileSync('src/screens/tournament/MyTournamentsScreen.js', 'utf8');
-  const wizardCode = fs.readFileSync('src/screens/tournament/TournamentWizardScreen.js', 'utf8');
+  const tournDetailCode = fs.readFileSync('src/features/tournaments/TournamentDetailScreen.js', 'utf8');
+  const myTournamentsCode = fs.readFileSync('src/features/tournaments/MyTournamentsScreen.js', 'utf8');
+  const wizardCode = fs.readFileSync('src/features/tournaments/TournamentWizardScreen.js', 'utf8');
   const appJsCode = fs.readFileSync('App.js', 'utf8');
-  const liveScoringCode = fs.readFileSync('src/main/LiveScoringScreen.js', 'utf8');
-  const discoverCode = fs.readFileSync('src/main/DiscoverScreen.js', 'utf8');
-  const profileCode = fs.readFileSync('src/main/ProfileScreen.js', 'utf8');
-  const createCode = fs.readFileSync('src/main/CreateScreen.js', 'utf8');
+  const liveScoringCode = fs.readFileSync('src/features/matches/LiveScoringScreen.js', 'utf8');
+  const discoverCode = fs.readFileSync('src/features/discover/DiscoverScreen.js', 'utf8');
+  const profileCode = fs.readFileSync('src/features/profile/ProfileScreen.js', 'utf8');
+  const createCode = fs.readFileSync('src/features/create/CreateScreen.js', 'utf8');
 
   // 1. TournamentDetail Back contract
   assert(

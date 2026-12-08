@@ -4,8 +4,8 @@
  * Operates on frontend mock data & authenticated session state.
  */
 
-import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../data/mockPlayers.js';
-import { useAuthStore } from '../store/authStore.js';
+import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../state/mocks/mockPlayers.js';
+import { useAuthStore } from '../state/stores/authStore.js';
 
 // Simulate slight network latency for realistic UX / loading states
 const delay = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));

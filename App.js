@@ -1,23 +1,23 @@
 import './global.css';
-import './src/theme/iconSetup';
+import './src/shared/theme/iconSetup';
 import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ThemeProvider } from './src/theme/ThemeContext';
-import { MatchProvider } from './src/context/MatchContext'; // <-- 1. ADDED IMPORT
+import { ThemeProvider } from './src/shared/theme/ThemeContext';
+import { MatchProvider } from './src/state/context/MatchContext'; // <-- 1. ADDED IMPORT
 
 import AuthNavigator from './src/navigation/AuthNavigator';
 import MainTabs from './src/navigation/MainTabs';
 
-import MessagingModule from './src/main/MessagingModule';
-import NotificationsScreen from './src/main/NotificationsScreen';
-import LiveScoringScreen from './src/main/LiveScoringScreen';
-import TournamentWizardScreen from './src/screens/tournament/TournamentWizardScreen';
-import TournamentDetailScreen from './src/screens/tournament/TournamentDetailScreen';
-import MyTournamentsScreen from './src/screens/tournament/MyTournamentsScreen';
+import MessagingModule from './src/features/postponed/MessagingModule';
+import NotificationsScreen from './src/features/notifications/NotificationsScreen';
+import LiveScoringScreen from './src/features/matches/LiveScoringScreen';
+import TournamentWizardScreen from './src/features/tournaments/TournamentWizardScreen';
+import TournamentDetailScreen from './src/features/tournaments/TournamentDetailScreen';
+import MyTournamentsScreen from './src/features/tournaments/MyTournamentsScreen';
 
-import { useAuthStore } from './src/store/authStore';
+import { useAuthStore } from './src/state/stores/authStore';
 
 const Stack = createNativeStackNavigator();
 

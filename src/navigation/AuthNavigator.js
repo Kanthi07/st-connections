@@ -4,11 +4,11 @@ import { View, Text, TouchableOpacity } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 
 // --- REAL SCREENS ---
-import CricketProfileScreen from '../screens/auth/CricketProfileScreen';
-import ChooseSportScreen from '../screens/auth/ChooseSportScreen';
-import VerificationScreen from '../screens/auth/VerificationScreen';
-import LoginScreen from '../screens/auth/LoginScreen';
-import SignUpScreen from '../screens/auth/SignUpScreen';
+import CricketProfileScreen from '../features/auth/CricketProfileScreen';
+import ChooseSportScreen from '../features/postponed/ChooseSportScreen';
+import VerificationScreen from '../features/postponed/VerificationScreen';
+import LoginScreen from '../features/auth/LoginScreen';
+import SignUpScreen from '../features/auth/SignUpScreen';
 
 // --- Temporary Placeholder Component for the remaining screens ---
 function PlaceholderScreen({ route }) {
