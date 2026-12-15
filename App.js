@@ -106,6 +106,7 @@ function RootNavigator() {
         return;
       }
       if (!isOAuthCallbackUrl(url)) return;
+      console.log('[GoogleOAuth] App received deep link callback:', url.split('#')[0].split('?')[0]);
       try {
         const result = await completeOAuthFromUrl(url);
         if (mounted && result?.appUser) {

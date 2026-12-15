@@ -1,20 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { 
   View, 
   Text, 
   TouchableOpacity, 
   ScrollView, 
   KeyboardAvoidingView, 
-  Platform,
-  Alert
+  Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
-import { useAuthStore } from '../../state/stores/authStore';
-import { isSupabaseConfigured } from '../../api/supabase';
-import { hasPendingGoogleOAuth, resumePendingGoogleSignIn, signInWithGoogle } from '../../api/authApi';
+import { useGoogleAuth } from './useGoogleAuth';
 
 // Reusing your existing components
 import InputField from '../../shared/components/InputField';
@@ -29,7 +26,6 @@ import PrimaryButton from '../../shared/components/PrimaryButton';
 export default function SignUpScreen() {
   const { theme } = useTheme();
   const navigation = useNavigation();
-  const login = useAuthStore((state) => state.login);
 
   // --- Form State ---
   const [fullName, setFullName] = useState('');
@@ -39,25 +35,7 @@ export default function SignUpScreen() {
   
   // --- Validation State ---
   const [errorMessage, setErrorMessage] = useState('');
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const [isGooglePendingResume, setIsGooglePendingResume] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    hasPendingGoogleOAuth().then((pending) => {
-      if (active && pending) setIsGooglePendingResume(true);
-    });
-    resumePendingGoogleSignIn()
-      .then((res) => {
-        if (active && res?.appUser) {
-          login(res.appUser.account, res.appUser.sportProfiles, res.appUser.activeSport || 'Cricket');
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [login]);
+  const { isGoogleLoading, isGooglePendingResume, handleGoogleAuth } = useGoogleAuth();
 
   // --- Validation Logic ---
   const handleSignUp = () => {
@@ -91,27 +69,7 @@ export default function SignUpScreen() {
     });
   };
 
-  const handleGoogleSignUp = async () => {
-    if (!isSupabaseConfigured()) {
-      Alert.alert('Supabase Not Configured', 'Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_KEY to .env.local to enable Google Login.');
-      return;
-    }
-    setIsGoogleLoading(true);
-    try {
-      const result = await signInWithGoogle();
-      if (result?.appUser) {
-        setIsGooglePendingResume(false);
-        login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
-      } else if (result?.pendingResume) {
-        setIsGooglePendingResume(true);
-      }
-    } catch (err) {
-      console.error('Google sign up error:', err);
-      Alert.alert('Google Sign In Error', err?.message || 'Unable to sign in with Google.');
-    } finally {
-      setIsGoogleLoading(false);
-    }
-  };
+  const handleGoogleSignUp = handleGoogleAuth;
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: theme.background }}>

@@ -1,5 +1,6 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import AsyncStorageRaw from '@react-native-async-storage/async-storage';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { isSupabaseConfigured, supabase } from './supabase';
@@ -23,6 +24,100 @@ function requireSupabase() {
 }
 
 /**
+ * Resolves the exact OAuth/auth callback URL for the active runtime.
+ * Inside Expo Go, custom app.json schemes (e.g. sportsapp://) are not registered by the host app,
+ * so we must prefer the active exp:// / exps:// Expo Go URI when running inside Expo Go.
+ */
+export function getOAuthRedirectUrl(path = 'auth/callback', queryParams = undefined) {
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  const defaultUrl = Linking.createURL(cleanPath, queryParams ? { queryParams } : undefined);
+
+  if (Platform.OS === 'web') {
+    return defaultUrl;
+  }
+
+  const isExpoGo =
+    Constants.appOwnership === 'expo' ||
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    Boolean(Constants.expoGoConfig);
+
+  let resolvedUrl = defaultUrl;
+
+  if (isExpoGo && !/^exps?:\/\//i.test(defaultUrl)) {
+    const linkingUri = typeof Constants.linkingUri === 'string' ? Constants.linkingUri.trim() : '';
+    const hostUri =
+      Constants.expoConfig?.hostUri ||
+      Constants.expoGoConfig?.debuggerHost ||
+      '';
+
+    if (/^exps?:\/\//i.test(linkingUri)) {
+      const cleanBase = linkingUri
+        .split('?')[0]
+        .split('#')[0]
+        .replace(/\/--\/?$/, '')
+        .replace(/\/+$/, '');
+      resolvedUrl = `${cleanBase}/--/${cleanPath}`;
+    } else if (hostUri) {
+      const cleanHost = String(hostUri)
+        .replace(/^[a-zA-Z+.-]+:\/\//, '')
+        .replace(/\/+$/, '');
+      resolvedUrl = `exp://${cleanHost}/--/${cleanPath}`;
+    }
+
+    if (queryParams && Object.keys(queryParams).length > 0) {
+      const qs = Object.entries(queryParams)
+        .filter(([, v]) => v != null)
+        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+        .join('&');
+      if (qs) resolvedUrl += `?${qs}`;
+    }
+  }
+
+  console.log('[GoogleOAuth] redirect env:', {
+    appOwnership: Constants.appOwnership ?? null,
+    executionEnvironment: Constants.executionEnvironment ?? null,
+    linkingUri: Constants.linkingUri ?? null,
+    hostUri: Constants.expoConfig?.hostUri ?? null,
+    defaultUrl,
+    resolvedUrl,
+  });
+
+  return resolvedUrl;
+}
+
+function safeDecodeURIComponent(value) {
+  try {
+    return decodeURIComponent(String(value).replace(/\+/g, ' '));
+  } catch (e) {
+    return String(value);
+  }
+}
+
+export function parseOAuthUrlParams(url) {
+  const result = {};
+  if (!url || typeof url !== 'string') return result;
+
+  const [basePart, hashPart] = url.split('#');
+  const queryPart = basePart.includes('?') ? basePart.slice(basePart.indexOf('?') + 1) : '';
+  const merged = [queryPart, hashPart].filter(Boolean).join('&');
+  if (!merged) return result;
+
+  for (const pair of merged.split('&')) {
+    if (!pair) continue;
+    const eqIndex = pair.indexOf('=');
+    if (eqIndex === -1) {
+      const key = safeDecodeURIComponent(pair);
+      if (key && result[key] === undefined) result[key] = '';
+    } else {
+      const key = safeDecodeURIComponent(pair.slice(0, eqIndex));
+      const val = safeDecodeURIComponent(pair.slice(eqIndex + 1));
+      if (key && result[key] === undefined) result[key] = val;
+    }
+  }
+  return result;
+}
+
+/**
  * Extracts `access_token` & `refresh_token` (or PKCE `code`) from an OAuth redirect URL
  * and establishes a Supabase session.
  */
@@ -30,25 +125,22 @@ export async function createSessionFromRedirectUrl(url) {
   const client = requireSupabase();
   if (!url) return null;
 
-  const [basePart, hashPart] = url.split('#');
-  const queryPart = basePart.includes('?') ? basePart.split('?')[1] : '';
-  const merged = [queryPart, hashPart].filter(Boolean).join('&');
-  const params = new URLSearchParams(merged);
+  const params = parseOAuthUrlParams(url);
 
-  const errorDesc = params.get('error_description') || params.get('error');
+  const errorDesc = params.error_description || params.error;
   if (errorDesc) {
-    throw new Error(decodeURIComponent(errorDesc));
+    throw new Error(errorDesc);
   }
 
-  const code = params.get('code');
+  const code = params.code;
   if (code) {
     const { data, error } = await client.auth.exchangeCodeForSession(code);
     if (error) throw error;
     return data.session;
   }
 
-  const access_token = params.get('access_token');
-  const refresh_token = params.get('refresh_token');
+  const access_token = params.access_token;
+  const refresh_token = params.refresh_token;
   if (!access_token || !refresh_token) return null;
 
   const { data, error } = await client.auth.setSession({ access_token, refresh_token });
@@ -76,10 +168,11 @@ export async function hydrateSessionUser(sessionUser = null) {
       user.user_metadata?.full_name ||
       user.user_metadata?.name ||
       (user.email ? user.email.split('@')[0] : 'Player');
-    const fallbackUsername =
+    const baseUsername =
       (user.user_metadata?.username || fallbackName)
         .toLowerCase()
-        .replace(/[^a-z0-9_]/g, '') || `player_${user.id.slice(0, 6)}`;
+        .replace(/[^a-z0-9_]/g, '') || 'player';
+    const fallbackUsername = `${baseUsername.slice(0, 18)}_${user.id.slice(0, 6)}`;
 
     mapped = await upsertProfile(
       user.id,
@@ -120,7 +213,7 @@ export async function signUpWithEmail({
   const emailRedirectTo =
     Platform.OS === 'web' && typeof window !== 'undefined'
       ? `${window.location.origin}/?email_verified=1`
-      : Linking.createURL('auth/callback', { queryParams: { email_verified: '1' } });
+      : getOAuthRedirectUrl('auth/callback', { email_verified: '1' });
 
   const { data, error } = await client.auth.signUp({
     email: cleanEmail,
@@ -341,13 +434,19 @@ export async function resumePendingGoogleSignIn() {
 
 /**
  * Launch Google OAuth flow via Supabase + system browser, or resume if already redirected back.
+ * Pass `{ forceRestart: true }` to skip pending-state resume check and open Google account picker again.
  */
-export async function signInWithGoogle() {
+export async function signInWithGoogle({ forceRestart = false } = {}) {
   const client = requireSupabase();
 
-  const resumedBeforeOpen = await resumePendingGoogleSignIn();
-  if (resumedBeforeOpen?.appUser) {
-    return resumedBeforeOpen;
+  if (!forceRestart) {
+    const resumedBeforeOpen = await resumePendingGoogleSignIn();
+    if (resumedBeforeOpen?.appUser) {
+      console.log('[GoogleOAuth] Resumed existing session/callback.');
+      return resumedBeforeOpen;
+    }
+  } else {
+    await clearPendingGoogleOAuth();
   }
 
   if (Platform.OS === 'web') {
@@ -355,13 +454,15 @@ export async function signInWithGoogle() {
       provider: 'google',
       options: {
         redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        queryParams: forceRestart ? { prompt: 'select_account' } : undefined,
       },
     });
     if (error) throw error;
     return { pendingRedirect: true, url: data?.url || null };
   }
 
-  const redirectTo = Linking.createURL('auth/callback');
+  const redirectTo = getOAuthRedirectUrl('auth/callback');
+  console.log('[GoogleOAuth] Starting OAuth with redirectTo:', redirectTo);
   await markPendingGoogleOAuth(redirectTo);
 
   const { data, error } = await client.auth.signInWithOAuth({
@@ -369,26 +470,89 @@ export async function signInWithGoogle() {
     options: {
       redirectTo,
       skipBrowserRedirect: true,
+      queryParams: forceRestart ? { prompt: 'select_account' } : undefined,
     },
   });
 
   if (error) throw error;
   if (!data?.url) throw new Error('Unable to start Google sign-in.');
 
-  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-  if (result.type === 'success' && result.url) {
-    const completed = await completeOAuthFromUrl(result.url);
-    if (completed) return completed;
+  let capturedCallbackUrl = null;
+  let settleOuter = null;
+  const externalReturnPromise = new Promise((resolve) => {
+    settleOuter = resolve;
+  });
+
+  const linkSub = Linking.addEventListener('url', ({ url }) => {
+    if (isOAuthCallbackUrl(url)) {
+      console.log('[GoogleOAuth] Captured deep link URL during browser session.');
+      lastPendingCallbackUrl = url;
+      capturedCallbackUrl = url;
+      settleOuter?.({ type: 'success', url });
+    }
+  });
+
+  let sawBackground = false;
+  let fallbackTimer = null;
+  const appStateSub = AppState.addEventListener('change', (nextState) => {
+    if (nextState === 'background' || nextState === 'inactive') {
+      sawBackground = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      return;
+    }
+    if (nextState === 'active' && sawBackground) {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        settleOuter?.({ type: 'dismiss', timedOutAfterReturn: true });
+      }, 1500);
+    }
+  });
+
+  let result = null;
+  try {
+    const authSessionPromise = WebBrowser.openAuthSessionAsync(data.url, redirectTo).catch(async (err) => {
+      const msg = String(err?.message || err || '');
+      if (/already open|invalid state/i.test(msg)) {
+        console.warn('[GoogleOAuth] WebBrowser locked, falling back to Linking.openURL:', msg);
+        await Linking.openURL(data.url);
+        return await externalReturnPromise;
+      }
+      throw err;
+    });
+    result = await Promise.race([authSessionPromise, externalReturnPromise]);
+  } finally {
+    linkSub.remove();
+    appStateSub.remove();
+    if (fallbackTimer) clearTimeout(fallbackTimer);
+  }
+
+  console.log('[GoogleOAuth] WebBrowser result:', result?.type, 'hasUrl:', Boolean(result?.url));
+
+  const callbackUrl = result?.type === 'success' && result?.url
+    ? result.url
+    : capturedCallbackUrl;
+
+  if (callbackUrl) {
+    const completed = await completeOAuthFromUrl(callbackUrl);
+    if (completed?.appUser) return completed;
   }
 
   // Android Chrome Custom Tabs can fire AppState 'active' a moment before Linking delivers the URL.
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  await new Promise((resolve) => setTimeout(resolve, 450));
   const resumedAfterReturn = await resumePendingGoogleSignIn();
   if (resumedAfterReturn?.appUser) {
     return resumedAfterReturn;
   }
 
-  return { cancelled: true, pendingResume: true };
+  return {
+    cancelled: true,
+    pendingResume: true,
+    redirectTo,
+    resultType: result?.type || 'unknown',
+  };
 }
 
 /**
@@ -401,7 +565,7 @@ export async function sendPasswordResetEmail(email) {
   const redirectTo =
     Platform.OS === 'web' && typeof window !== 'undefined'
       ? window.location.origin
-      : Linking.createURL('auth/reset');
+      : getOAuthRedirectUrl('auth/reset');
 
   const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
   if (error) throw error;
