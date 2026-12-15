@@ -1919,7 +1919,7 @@ export default function CreateScreen({ navigation }) {
             <View className="flex-1">
               <View className="flex-row items-center">
                 <Text className="text-white text-sm font-bold mr-2">{t.name}</Text>
-                {t.shortName && (
+                {Boolean(t.shortName) && (
                   <View className="bg-[#222] px-1.5 py-0.5 rounded">
                     <Text className="text-[#888888] text-[10px] font-bold">{t.shortName}</Text>
                   </View>
@@ -2206,7 +2206,7 @@ export default function CreateScreen({ navigation }) {
                     <Text className="text-white text-lg font-bold mr-2" numberOfLines={1}>
                       {managingSquadTeam.name}
                     </Text>
-                    {managingSquadTeam.shortName && (
+                    {Boolean(managingSquadTeam.shortName) && (
                       <View className="bg-[#222] px-1.5 py-0.5 rounded">
                         <Text className="text-[#888888] text-[10px] font-bold">
                           {managingSquadTeam.shortName}
@@ -2546,7 +2546,7 @@ export default function CreateScreen({ navigation }) {
                   <Text className="text-[#23c55e] text-[11px] font-mono mt-0.5">
                     Player UID: {searchedPlayer.playerUid}
                   </Text>
-                  {searchedPlayer.role && (
+                  {Boolean(searchedPlayer.role) && (
                     <Text className="text-[#888888] text-[10px] mt-0.5">
                       {searchedPlayer.role} • {searchedPlayer.style || 'Player'}
                     </Text>

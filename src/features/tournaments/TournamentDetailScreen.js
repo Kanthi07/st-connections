@@ -794,7 +794,7 @@ export default function TournamentDetailScreen() {
               <View className="flex-1">
                 <Text className="text-white text-xs font-bold">{team.teamName}</Text>
                 <Text className="text-[#888888] text-[10px]">{team.location}</Text>
-                {team.group && (
+                {Boolean(team.group) && (
                   <Text className="text-[#23c55e] text-[10px] font-semibold mt-0.5">Group {team.group}</Text>
                 )}
               </View>

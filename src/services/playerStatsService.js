@@ -456,7 +456,7 @@ export function calculatePlayerStats(matches = [], playerId, options = {}) {
     let cardScore = '';
     let cardBalls = '';
     let cardExtra = '';
-    let cardIcon = 'cricket-bat';
+    let cardIcon = 'cricket';
 
     if (matchDidBat) {
       cardScore = `${matchRuns}${matchIsNotOut ? '*' : ''}`;
@@ -469,7 +469,7 @@ export function calculatePlayerStats(matches = [], playerId, options = {}) {
       } else {
         cardExtra = `${matchFours} Fours • ${matchSixes} Sixes`;
       }
-      cardIcon = 'cricket-bat';
+      cardIcon = 'cricket';
     } else if (matchDidBowl) {
       const fullO = Math.floor(matchBowlingLegalBalls / 6);
       const remB = matchBowlingLegalBalls % 6;

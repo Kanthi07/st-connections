@@ -1,10 +1,19 @@
 import { Platform } from 'react-native';
+import AsyncStorageRaw from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { isSupabaseConfigured, supabase } from './supabase';
 import { getProfileById, mapProfileRowToAppUser, upsertProfile } from './profileApi';
 
 WebBrowser.maybeCompleteAuthSession();
+
+const AsyncStorage = AsyncStorageRaw?.default || AsyncStorageRaw;
+const PENDING_GOOGLE_OAUTH_KEY = '@sports_app_pending_google_oauth';
+const PENDING_OAUTH_TTL_MS = 15 * 60 * 1000;
+
+let lastPendingCallbackUrl = null;
+const inFlightOAuthByUrl = new Map();
+let inFlightResumePromise = null;
 
 function requireSupabase() {
   if (!isSupabaseConfigured() || !supabase) {
@@ -207,11 +216,139 @@ export async function signInWithEmail(identifier, password) {
   return { session: data.session, user: data.user, appUser };
 }
 
+export function isOAuthCallbackUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (url.includes('email_verified=1') || url.includes('type=signup') || url.includes('type=email')) {
+    return false;
+  }
+  return (
+    url.includes('auth/callback') ||
+    url.includes('access_token=') ||
+    url.includes('refresh_token=') ||
+    /[?&#](code|error)=/.test(url)
+  );
+}
+
+export async function markPendingGoogleOAuth(redirectTo = null) {
+  try {
+    await AsyncStorage?.setItem?.(
+      PENDING_GOOGLE_OAUTH_KEY,
+      JSON.stringify({ startedAt: Date.now(), redirectTo })
+    );
+  } catch (e) {}
+}
+
+export async function clearPendingGoogleOAuth() {
+  lastPendingCallbackUrl = null;
+  try {
+    await AsyncStorage?.removeItem?.(PENDING_GOOGLE_OAUTH_KEY);
+  } catch (e) {}
+}
+
+export async function hasPendingGoogleOAuth() {
+  if (lastPendingCallbackUrl) return true;
+  try {
+    const raw = await AsyncStorage?.getItem?.(PENDING_GOOGLE_OAUTH_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.startedAt || Date.now() - parsed.startedAt > PENDING_OAUTH_TTL_MS) {
+      await AsyncStorage?.removeItem?.(PENDING_GOOGLE_OAUTH_KEY);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+export async function completeOAuthFromUrl(url) {
+  if (!url) return null;
+  if (isOAuthCallbackUrl(url)) {
+    lastPendingCallbackUrl = url;
+  }
+
+  if (inFlightOAuthByUrl.has(url)) {
+    return inFlightOAuthByUrl.get(url);
+  }
+
+  const task = (async () => {
+    try {
+      const session = await createSessionFromRedirectUrl(url);
+      if (!session?.user) {
+        if (lastPendingCallbackUrl === url) lastPendingCallbackUrl = null;
+        return null;
+      }
+      const appUser = await hydrateSessionUser(session.user);
+      await clearPendingGoogleOAuth();
+      return { session, user: session.user, appUser };
+    } catch (err) {
+      if (lastPendingCallbackUrl === url) lastPendingCallbackUrl = null;
+      throw err;
+    } finally {
+      inFlightOAuthByUrl.delete(url);
+    }
+  })();
+
+  inFlightOAuthByUrl.set(url, task);
+  return task;
+}
+
 /**
- * Launch Google OAuth flow via Supabase + system browser.
+ * Checks whether a Google OAuth session or redirect URL is already available
+ * (e.g. after returning from the external browser) and completes login cleanly.
+ */
+export async function resumePendingGoogleSignIn() {
+  if (!isSupabaseConfigured() || !supabase) return null;
+  if (inFlightResumePromise) return inFlightResumePromise;
+
+  inFlightResumePromise = (async () => {
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (!error && data?.session?.user) {
+        const appUser = await hydrateSessionUser(data.session.user);
+        await clearPendingGoogleOAuth();
+        return {
+          session: data.session,
+          user: data.session.user,
+          appUser,
+          resumed: true,
+        };
+      }
+
+      const candidates = [
+        lastPendingCallbackUrl,
+        typeof Linking.getLinkingURL === 'function' ? Linking.getLinkingURL() : null,
+        await Linking.getInitialURL().catch(() => null),
+      ].filter(Boolean);
+
+      for (const candidateUrl of candidates) {
+        if (isOAuthCallbackUrl(candidateUrl)) {
+          const completed = await completeOAuthFromUrl(candidateUrl);
+          if (completed?.appUser) {
+            return { ...completed, resumed: true };
+          }
+        }
+      }
+
+      return null;
+    } finally {
+      inFlightResumePromise = null;
+    }
+  })();
+
+  return inFlightResumePromise;
+}
+
+/**
+ * Launch Google OAuth flow via Supabase + system browser, or resume if already redirected back.
  */
 export async function signInWithGoogle() {
   const client = requireSupabase();
+
+  const resumedBeforeOpen = await resumePendingGoogleSignIn();
+  if (resumedBeforeOpen?.appUser) {
+    return resumedBeforeOpen;
+  }
 
   if (Platform.OS === 'web') {
     const { data, error } = await client.auth.signInWithOAuth({
@@ -225,6 +362,8 @@ export async function signInWithGoogle() {
   }
 
   const redirectTo = Linking.createURL('auth/callback');
+  await markPendingGoogleOAuth(redirectTo);
+
   const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
@@ -237,13 +376,19 @@ export async function signInWithGoogle() {
   if (!data?.url) throw new Error('Unable to start Google sign-in.');
 
   const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-  if (result.type !== 'success' || !result.url) {
-    return { cancelled: true };
+  if (result.type === 'success' && result.url) {
+    const completed = await completeOAuthFromUrl(result.url);
+    if (completed) return completed;
   }
 
-  const session = await createSessionFromRedirectUrl(result.url);
-  const appUser = session?.user ? await hydrateSessionUser(session.user) : null;
-  return { session, user: session?.user || null, appUser };
+  // Android Chrome Custom Tabs can fire AppState 'active' a moment before Linking delivers the URL.
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const resumedAfterReturn = await resumePendingGoogleSignIn();
+  if (resumedAfterReturn?.appUser) {
+    return resumedAfterReturn;
+  }
+
+  return { cancelled: true, pendingResume: true };
 }
 
 /**
@@ -267,6 +412,7 @@ export async function sendPasswordResetEmail(email) {
  * Sign out of Supabase Auth.
  */
 export async function signOut() {
+  await clearPendingGoogleOAuth();
   if (!isSupabaseConfigured() || !supabase) return;
   const { error } = await supabase.auth.signOut();
   if (error) throw error;

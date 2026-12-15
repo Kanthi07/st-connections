@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -7,7 +7,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
 import { getUserByCredentials } from '../../state/repositories/userRepository';
 import { isSupabaseConfigured } from '../../api/supabase';
-import { signInWithEmail, signInWithGoogle } from '../../api/authApi';
+import { hasPendingGoogleOAuth, resumePendingGoogleSignIn, signInWithEmail, signInWithGoogle } from '../../api/authApi';
 
 export default function LoginScreen() {
   const { theme } = useTheme();
@@ -19,6 +19,24 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isGooglePendingResume, setIsGooglePendingResume] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    hasPendingGoogleOAuth().then((pending) => {
+      if (active && pending) setIsGooglePendingResume(true);
+    });
+    resumePendingGoogleSignIn()
+      .then((res) => {
+        if (active && res?.appUser) {
+          login(res.appUser.account, res.appUser.sportProfiles, res.appUser.activeSport || 'Cricket');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [login]);
 
   // Authenticate user against Supabase (when configured) or local fallback repository
   const handleSignIn = async () => {
@@ -67,7 +85,10 @@ export default function LoginScreen() {
     try {
       const result = await signInWithGoogle();
       if (result?.appUser) {
+        setIsGooglePendingResume(false);
         login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
+      } else if (result?.pendingResume) {
+        setIsGooglePendingResume(true);
       }
     } catch (err) {
       console.error('Google sign in error:', err);
@@ -152,7 +173,7 @@ export default function LoginScreen() {
         </View>
 
         <TouchableOpacity
-          className="h-14 flex-row rounded-xl border justify-center items-center mb-6"
+          className={`h-14 flex-row rounded-xl border justify-center items-center ${isGooglePendingResume ? 'mb-2' : 'mb-6'}`}
           style={{ backgroundColor: theme.inputBg, borderColor: theme.inputBorder }}
           onPress={handleGoogleSignIn}
           disabled={isGoogleLoading}
@@ -162,10 +183,17 @@ export default function LoginScreen() {
           ) : (
             <>
               <Text className="text-lg font-bold mr-3" style={{ color: theme.text }}>G</Text>
-              <Text className="text-base font-semibold" style={{ color: theme.text }}>Continue with Google</Text>
+              <Text className="text-base font-semibold" style={{ color: theme.text }}>
+                {isGooglePendingResume ? 'Resume with Google' : 'Continue with Google'}
+              </Text>
             </>
           )}
         </TouchableOpacity>
+        {isGooglePendingResume ? (
+          <Text className="text-xs text-center mb-6" style={{ color: theme.subText }}>
+            Selected your Google account? Tap above to resume sign-in.
+          </Text>
+        ) : null}
 
         {/* Footer */}
         <View className="flex-row justify-center">

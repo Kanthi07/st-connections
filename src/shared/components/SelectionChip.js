@@ -22,7 +22,7 @@ export default function SelectionChip({ label, icon, isSelected, onPress, isMult
       {isMultiSelect && isSelected && (
         <MaterialCommunityIcons name="check" size={14} color={theme.primary} className="mr-1.5" />
       )}
-      {!isMultiSelect && icon && (
+      {!isMultiSelect && Boolean(icon) && (
         <MaterialCommunityIcons 
           name={icon} 
           size={16} 

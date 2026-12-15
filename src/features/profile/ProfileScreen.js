@@ -341,7 +341,7 @@ export default function ProfileScreen({ route }) {
           </View>
           <View className="flex-row items-center flex-wrap mt-0.5 mb-1">
             <Text className="text-[#888888] text-[13px] mr-2">{username}</Text>
-            {(effectiveAccount?.playerUid || profileData?.playerUid) && (
+            {Boolean(effectiveAccount?.playerUid || profileData?.playerUid) && (
               <View className="bg-[#1a1a1a] border border-[#23c55e]/50 px-2 py-0.5 rounded-full">
                 <Text className="text-[#23c55e] text-[10px] font-bold tracking-wider">
                   UID: {effectiveAccount?.playerUid || profileData?.playerUid}
@@ -362,7 +362,7 @@ export default function ProfileScreen({ route }) {
           </View>
           
           <View className="flex-row items-center">
-            <MaterialCommunityIcons name="cricket-bat" size={14} color={theme.subText} />
+            <MaterialCommunityIcons name="cricket" size={14} color={theme.subText} />
             <Text className="text-[#888888] text-[11px] ml-1">{batting} Batter</Text>
             {bowling && bowling !== 'None' && bowling !== 'none' ? (
               <>
@@ -514,7 +514,7 @@ export default function ProfileScreen({ route }) {
                     <Text className="text-[#23c55e] text-xl font-bold">{perf.score}</Text>
                     {perf.balls ? <Text className="text-[#888888] text-[11px]"> ({perf.balls})</Text> : null}
                   </View>
-                  <View className="w-6 h-6 rounded-full bg-[#121212] items-center justify-center"><MaterialCommunityIcons name={perf.icon || 'cricket-bat'} size={16} color={theme.subText} /></View>
+                  <View className="w-6 h-6 rounded-full bg-[#121212] items-center justify-center"><MaterialCommunityIcons name={perf.icon || 'cricket'} size={16} color={theme.subText} /></View>
                 </View>
                 <Text className="text-[#888888] text-[11px] mb-0.5">{perf.overs ? perf.overs : `${perf.fours || 0} Fours • ${perf.sixes || 0} Sixes`}</Text>
                 <Text className="text-white text-[11px] mb-2" numberOfLines={1}>vs {perf.vs}</Text>
@@ -679,7 +679,7 @@ export default function ProfileScreen({ route }) {
       {/* Batting Stats */}
       <View className="flex-row justify-between items-center px-4 mb-3 mt-2">
         <View className="flex-row items-center">
-          <MaterialCommunityIcons name="cricket-bat" size={18} color={theme.subText} style={{ marginRight: 8 }} />
+          <MaterialCommunityIcons name="cricket" size={18} color={theme.subText} style={{ marginRight: 8 }} />
           <Text className="text-white text-base font-bold">Batting</Text>
         </View>
         <TouchableOpacity 
@@ -914,7 +914,7 @@ export default function ProfileScreen({ route }) {
           <Text className="text-white text-[13px] leading-5 mb-3">{post.text}</Text>
 
           {/* Single Image */}
-          {post.image && <Image source={{ uri: post.image }} className="w-full h-[200px] rounded-xl bg-[#1a1a1a] mb-3" />}
+          {Boolean(post.image) && <Image source={{ uri: post.image }} className="w-full h-[200px] rounded-xl bg-[#1a1a1a] mb-3" />}
 
           {/* Performance Embed */}
           {post.isPerformance && recentPerformance.length > 0 && (
@@ -956,7 +956,7 @@ export default function ProfileScreen({ route }) {
           )}
 
           {/* Multiple Images Grid */}
-          {post.images && (
+          {Boolean(post.images?.length) && (
             <View className="flex-row h-[200px] mb-3">
               <Image source={{ uri: post.images[0] }} className="w-full h-full rounded-lg bg-[#1a1a1a]" style={{ flex: 2, marginRight: 4 }} />
               <View className="flex-1">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   View, 
   Text, 
@@ -14,7 +14,7 @@ import { useTheme } from '../../shared/theme/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
 import { isSupabaseConfigured } from '../../api/supabase';
-import { signInWithGoogle } from '../../api/authApi';
+import { hasPendingGoogleOAuth, resumePendingGoogleSignIn, signInWithGoogle } from '../../api/authApi';
 
 // Reusing your existing components
 import InputField from '../../shared/components/InputField';
@@ -39,6 +39,25 @@ export default function SignUpScreen() {
   
   // --- Validation State ---
   const [errorMessage, setErrorMessage] = useState('');
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isGooglePendingResume, setIsGooglePendingResume] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    hasPendingGoogleOAuth().then((pending) => {
+      if (active && pending) setIsGooglePendingResume(true);
+    });
+    resumePendingGoogleSignIn()
+      .then((res) => {
+        if (active && res?.appUser) {
+          login(res.appUser.account, res.appUser.sportProfiles, res.appUser.activeSport || 'Cricket');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [login]);
 
   // --- Validation Logic ---
   const handleSignUp = () => {
@@ -77,14 +96,20 @@ export default function SignUpScreen() {
       Alert.alert('Supabase Not Configured', 'Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_KEY to .env.local to enable Google Login.');
       return;
     }
+    setIsGoogleLoading(true);
     try {
       const result = await signInWithGoogle();
       if (result?.appUser) {
+        setIsGooglePendingResume(false);
         login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
+      } else if (result?.pendingResume) {
+        setIsGooglePendingResume(true);
       }
     } catch (err) {
       console.error('Google sign up error:', err);
       Alert.alert('Google Sign In Error', err?.message || 'Unable to sign in with Google.');
+    } finally {
+      setIsGoogleLoading(false);
     }
   };
 
@@ -178,7 +203,16 @@ export default function SignUpScreen() {
             <View className="flex-1 h-[1px]" style={{ backgroundColor: theme.divider }} />
           </View>
 
-          <GoogleButton onPress={handleGoogleSignUp} />
+          <GoogleButton
+            onPress={handleGoogleSignUp}
+            label={isGooglePendingResume ? 'Resume with Google' : 'Continue with Google'}
+            isLoading={isGoogleLoading}
+          />
+          {isGooglePendingResume ? (
+            <Text className="text-xs text-center mt-2 mb-4" style={{ color: theme.subText }}>
+              Selected your Google account? Tap above to resume sign-in.
+            </Text>
+          ) : null}
 
           <View className="flex-row justify-center mb-8">
             <Text className="text-sm" style={{ color: theme.subText }}>Already have an account? </Text>

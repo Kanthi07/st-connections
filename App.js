@@ -1,7 +1,7 @@
 import './global.css';
 import './src/shared/theme/iconSetup';
 import React, { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -23,7 +23,13 @@ import MyTeamsScreen from './src/features/teams/MyTeamsScreen';
 
 import { useAuthStore } from './src/state/stores/authStore';
 import { isSupabaseConfigured, supabase } from './src/api/supabase';
-import { createSessionFromRedirectUrl, hydrateSessionUser, signOut as supabaseSignOut } from './src/api/authApi';
+import {
+  completeOAuthFromUrl,
+  hydrateSessionUser,
+  isOAuthCallbackUrl,
+  resumePendingGoogleSignIn,
+  signOut as supabaseSignOut,
+} from './src/api/authApi';
 
 const Stack = createNativeStackNavigator();
 
@@ -99,21 +105,40 @@ function RootNavigator() {
         if (mounted) setShowEmailVerified(true);
         return;
       }
-      if (!url.includes('auth/callback') && !url.includes('access_token=')) return;
+      if (!isOAuthCallbackUrl(url)) return;
       try {
-        const session = await createSessionFromRedirectUrl(url);
-        if (session?.user) {
-          await syncUser(session.user);
+        const result = await completeOAuthFromUrl(url);
+        if (mounted && result?.appUser) {
+          login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
         }
       } catch (err) {
         console.warn('[App] OAuth redirect error:', err);
+        Alert.alert('Google Sign In Error', err?.message || 'Unable to complete Google sign-in.');
       }
     };
 
     syncUser();
 
+    const syncUrl = typeof Linking.getLinkingURL === 'function' ? Linking.getLinkingURL() : null;
+    if (syncUrl) handleDeepLink(syncUrl);
     Linking.getInitialURL().then(handleDeepLink).catch(() => {});
     const linkSub = Linking.addEventListener('url', ({ url }) => handleDeepLink(url));
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (!mounted || nextState !== 'active') return;
+      const latestUrl = typeof Linking.getLinkingURL === 'function' ? Linking.getLinkingURL() : null;
+      if (latestUrl && isOAuthCallbackUrl(latestUrl)) {
+        handleDeepLink(latestUrl);
+        return;
+      }
+      resumePendingGoogleSignIn()
+        .then((res) => {
+          if (mounted && res?.appUser) {
+            login(res.appUser.account, res.appUser.sportProfiles, res.appUser.activeSport || 'Cricket');
+          }
+        })
+        .catch(() => {});
+    });
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
@@ -131,6 +156,7 @@ function RootNavigator() {
     return () => {
       mounted = false;
       linkSub.remove();
+      appStateSub.remove();
       authListener?.subscription?.unsubscribe();
     };
   }, [login, logout]);
@@ -159,7 +185,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <MatchProvider> {/* <-- 2. WRAPPED AROUND NAVIGATION */}
+        <MatchProvider>
           <NavigationContainer>
             <RootNavigator />
           </NavigationContainer>
