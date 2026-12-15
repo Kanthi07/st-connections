@@ -4,10 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
+import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
 
 export default function HomeScreen() {
   const navigation = useNavigation();
   const { activeSport } = useAuthStore();
+  const pendingInvitesCount = usePendingInvitesCount();
   const [activeTab, setActiveTab] = useState('FOR_YOU'); // Defaulting to FOR_YOU to match Image 2
 
   // --- MOCK DATA: GLOBAL FEED ---
@@ -65,16 +67,19 @@ export default function HomeScreen() {
           {/* --- NOTIFICATIONS ONPRESS ADDED HERE --- */}
           <TouchableOpacity className="relative mr-4" onPress={() => navigation.navigate('Notifications')}>
             <Feather name="bell" size={22} color="#ffffff" />
-            <View className="absolute -top-1 -right-[6px] rounded-full w-4 h-4 justify-center items-center bg-[#2ecc71]">
-              <Text className="text-black text-[9px] font-bold">3</Text>
-            </View>
+            {pendingInvitesCount > 0 && (
+              <View className="absolute -top-1 -right-[6px] rounded-full min-w-[16px] h-4 px-1 justify-center items-center bg-[#2ecc71]">
+                <Text className="text-black text-[9px] font-bold">{pendingInvitesCount}</Text>
+              </View>
+            )}
           </TouchableOpacity>
-          {/* --- MESSAGES ONPRESS ALREADY HERE --- */}
-          <TouchableOpacity className="relative mr-4" onPress={() => navigation.navigate('Messages')}>
-            <Feather name="message-square" size={22} color="#ffffff" />
-            <View className="absolute -top-1 -right-[6px] rounded-full w-4 h-4 justify-center items-center bg-[#2ecc71]">
-              <Text className="text-black text-[9px] font-bold">2</Text>
-            </View>
+          {/* --- MESSAGES DISABLED FOR MVP (PHASE 2) --- */}
+          <TouchableOpacity
+            disabled
+            accessibilityState={{ disabled: true }}
+            className="relative mr-4 opacity-40"
+          >
+            <Feather name="message-square" size={22} color="#888888" />
           </TouchableOpacity>
           <TouchableOpacity>
             <Image source={{uri: 'https://randomuser.me/api/portraits/men/32.jpg'}} className="w-8 h-8 rounded-full" />

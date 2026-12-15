@@ -5,12 +5,16 @@ import {
   TouchableOpacity, 
   ScrollView, 
   KeyboardAvoidingView, 
-  Platform 
+  Platform,
+  Alert
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
+import { useAuthStore } from '../../state/stores/authStore';
+import { isSupabaseConfigured } from '../../api/supabase';
+import { signInWithGoogle } from '../../api/authApi';
 
 // Reusing your existing components
 import InputField from '../../shared/components/InputField';
@@ -25,6 +29,7 @@ import PrimaryButton from '../../shared/components/PrimaryButton';
 export default function SignUpScreen() {
   const { theme } = useTheme();
   const navigation = useNavigation();
+  const login = useAuthStore((state) => state.login);
 
   // --- Form State ---
   const [fullName, setFullName] = useState('');
@@ -56,14 +61,31 @@ export default function SignUpScreen() {
       return;
     }
 
-    // 4. Clear errors and proceed, passing all collected credentials to the Verification screen!
+    // 4. Clear errors and proceed directly to CricketProfile (Cricket-only MVP, no OTP)
     setErrorMessage('');
-    navigation.navigate('Verification', {
+    navigation.navigate('CricketProfile', {
       fullName: fullName.trim(),
       username: username.trim().replace(/^@/, ''),
       email: email.trim().toLowerCase(),
       password: password,
+      sport: 'Cricket',
     });
+  };
+
+  const handleGoogleSignUp = async () => {
+    if (!isSupabaseConfigured()) {
+      Alert.alert('Supabase Not Configured', 'Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_KEY to .env.local to enable Google Login.');
+      return;
+    }
+    try {
+      const result = await signInWithGoogle();
+      if (result?.appUser) {
+        login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
+      }
+    } catch (err) {
+      console.error('Google sign up error:', err);
+      Alert.alert('Google Sign In Error', err?.message || 'Unable to sign in with Google.');
+    }
   };
 
   return (
@@ -156,7 +178,7 @@ export default function SignUpScreen() {
             <View className="flex-1 h-[1px]" style={{ backgroundColor: theme.divider }} />
           </View>
 
-          <GoogleButton onPress={() => {}} />
+          <GoogleButton onPress={handleGoogleSignUp} />
 
           <View className="flex-row justify-center mb-8">
             <Text className="text-sm" style={{ color: theme.subText }}>Already have an account? </Text>

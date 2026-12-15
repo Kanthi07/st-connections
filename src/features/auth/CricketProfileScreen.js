@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, TextInput, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
 import { saveUser } from '../../state/repositories/userRepository';
+import { isSupabaseConfigured } from '../../api/supabase';
+import { signUpWithEmail } from '../../api/authApi';
 
 // Reusable Components
 import StepProgress from '../../shared/components/StepProgress';
@@ -56,10 +58,9 @@ export default function CricketProfileScreen({ route }) {
   };
 
   const steps = [
-    { id: 1, label: 'Core Profile' },
-    { id: 2, label: 'Choose Sport' },
-    { id: 3, label: 'Sport Profile' },
-    { id: 4, label: 'Complete' },
+    { id: 1, label: 'Account' },
+    { id: 2, label: 'Cricket Profile' },
+    { id: 3, label: 'Ready' },
   ];
 
   const SectionHeader = ({ num, title }) => (
@@ -74,9 +75,45 @@ export default function CricketProfileScreen({ route }) {
     setIsSubmitting(true);
 
     try {
+      const cleanUsername = username
+        ? username.trim().replace(/^@/, '').toLowerCase()
+        : 'player_' + Math.random().toString(36).substr(2, 5);
+      const cleanName = (fullName || 'Player').trim() || 'Player';
+
+      // Use real Supabase Auth + profiles when configured
+      if (isSupabaseConfigured()) {
+        const result = await signUpWithEmail({
+          email: email || `${cleanUsername}@example.com`,
+          password: password || 'password123',
+          fullName: cleanName,
+          username: cleanUsername,
+          cricketProfile: {
+            location: location.trim(),
+            role: role === 'Batter' ? 'Batsman' : role,
+            battingStyle: batting === 'Right Hand' ? 'Right-Handed' : batting === 'Left Hand' ? 'Left-Handed' : batting,
+            bowlingStyle: bowling || 'None',
+            experience: experience || 'Club',
+            interests,
+          },
+        });
+
+        if (result.needsEmailConfirmation) {
+          Alert.alert(
+            'Verify Your Email',
+            `We sent a confirmation link to ${email}. Open it to activate your account, then sign in.`,
+            [{ text: 'Go to Sign In', onPress: () => navigation.navigate('Login') }]
+          );
+          return;
+        }
+
+        if (result.appUser) {
+          login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
+        }
+        return;
+      }
+
+      // Local AsyncStorage fallback when .env.local is not configured yet
       const userId = 'usr_' + Date.now();
-      const cleanUsername = username ? username.replace(/^@/, '') : 'player_' + Math.random().toString(36).substr(2, 5);
-      const cleanName = fullName || 'Player';
       const primaryTeamName = teams.length > 0 ? teams[0].name : '';
 
       const newAccount = {
@@ -118,6 +155,8 @@ export default function CricketProfileScreen({ route }) {
       login(newAccount, [newCricketProfile], sport || 'Cricket');
     } catch (err) {
       console.error('Error during profile completion:', err);
+      Alert.alert('Sign Up Error', err?.message || 'Unable to create your account. Please try again.');
+    } finally {
       setIsSubmitting(false);
     }
   };
@@ -147,7 +186,7 @@ export default function CricketProfileScreen({ route }) {
         </View>
 
         {/* Custom Progress Tracker */}
-        <StepProgress steps={steps} currentStep={3} />
+        <StepProgress steps={steps} currentStep={2} />
 
         {/* 1. Location */}
         <View className="mb-6 p-4 rounded-xl border" style={{ backgroundColor: theme.inputBg, borderColor: theme.inputBorder }}>

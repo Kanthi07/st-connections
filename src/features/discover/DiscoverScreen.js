@@ -3,6 +3,7 @@ import { View, Text, ScrollView, TextInput, TouchableOpacity, Image, Dimensions,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
 
 const { width } = Dimensions.get('window');
 
@@ -53,6 +54,7 @@ const SEARCH_RESULTS = {
 
 export default function DiscoverScreen() {
   const navigation = useNavigation();
+  const pendingInvitesCount = usePendingInvitesCount();
   
   // Toggles between the Discover Dashboard and Search Results View
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -72,7 +74,9 @@ export default function DiscoverScreen() {
         </View>
         <TouchableOpacity className="relative mt-2" onPress={() => navigation.navigate('Notifications')}>
           <Feather name="bell" size={24} color="#ffffff" />
-          <View className="absolute -top-[2px] -right-[2px] w-2 h-2 rounded-full bg-[#e74c3c]" />
+          {pendingInvitesCount > 0 && (
+            <View className="absolute -top-[2px] -right-[2px] w-2.5 h-2.5 rounded-full bg-[#23c55e]" />
+          )}
         </TouchableOpacity>
       </View>
 

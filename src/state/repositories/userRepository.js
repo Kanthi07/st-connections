@@ -480,3 +480,36 @@ export async function updateUserProfile(userId, partialAccount, partialSportProf
     throw error;
   }
 }
+
+/**
+ * Reset a user's password locally by email or username (MVP local persistence).
+ * Will be replaced by Supabase auth.resetPasswordForEmail in backend wiring.
+ */
+export async function resetUserPassword(identifier, newPassword) {
+  if (!identifier || !newPassword) return null;
+  try {
+    const cleanId = identifier.trim().toLowerCase().replace(/^@/, '');
+    const users = await getRegisteredUsers();
+    const index = users.findIndex((u) => {
+      const email = u.account?.email?.toLowerCase() || '';
+      const username = u.account?.username?.toLowerCase().replace(/^@/, '') || '';
+      return email === cleanId || username === cleanId;
+    });
+
+    if (index === -1) return null;
+
+    users[index] = {
+      ...users[index],
+      account: {
+        ...users[index].account,
+        password: newPassword,
+      },
+    };
+
+    await AsyncStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    return users[index];
+  } catch (error) {
+    console.error('Error resetting user password:', error);
+    throw error;
+  }
+}

@@ -1,59 +1,88 @@
 /**
- * Frontend Player Service
- * Service layer abstraction for player data operations
- * Operates on frontend mock data & authenticated session state.
+ * Player Service
+ * Service layer abstraction for player lookup and current authenticated player identity.
+ * Uses Supabase `public.profiles` when configured, with an empty in-memory fallback
+ * (optionally seedable in unit tests via `setLocalPlayers`).
  */
 
-import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../state/mocks/mockPlayers.js';
 import { useAuthStore } from '../state/stores/authStore.js';
+import { isSupabaseConfigured } from '../api/supabase.js';
+import {
+  getProfileById,
+  getProfileByPlayerUid,
+  getProfileByUsername,
+  isUuid,
+  listProfiles,
+} from '../api/profileApi.js';
 
-// Simulate slight network latency for realistic UX / loading states
-const delay = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Explicit user override (used for test scenarios or manual profile switching)
 let activeUserOverride = null;
+let localPlayers = [];
+
+function formatPlayerRecord(user) {
+  if (!user) return null;
+
+  // Support both mapped Supabase appUser `{ id, playerUid, account, sportProfiles }`
+  // and flat player objects `{ id, playerId, playerUid, name, username, role, style }`.
+  const account = user.account || user;
+  const profiles = Array.isArray(user.sportProfiles) ? user.sportProfiles : [];
+  const cricketProfile = profiles.find((p) => p.sport === 'Cricket') || profiles[0] || {};
+
+  const pId = account.playerId || account.id || user.id;
+  const rawUsername = (account.username || user.username || 'player').replace(/^@/, '');
+  const battingStyle = cricketProfile.battingStyle || user.battingStyle || 'Right-Handed';
+  const bowlingStyle = cricketProfile.bowlingStyle || user.bowlingStyle || 'None';
+  const styleLabel =
+    user.style ||
+    cricketProfile.style ||
+    (bowlingStyle && bowlingStyle !== 'None' ? `${battingStyle} / ${bowlingStyle}` : battingStyle);
+
+  return {
+    id: pId,
+    playerId: pId,
+    userId: pId,
+    playerUid: user.playerUid || account.playerUid || '',
+    name: account.name || account.fullName || user.name || 'Cricket Player',
+    username: `@${rawUsername}`,
+    role: cricketProfile.role || user.role || 'All-Rounder',
+    style: styleLabel,
+    battingStyle,
+    bowlingStyle,
+    avatar: account.avatar || user.avatar || null,
+  };
+}
 
 export const playerService = {
   /**
-   * Set or override current user (used during tests or auth switching)
+   * Set or override current user (used during unit tests).
    */
   setCurrentUser(user) {
     if (!user) {
       activeUserOverride = null;
       return;
     }
-    const pId = user.playerId || user.id;
-    activeUserOverride = {
-      id: pId,
-      playerId: pId,
-      userId: pId,
-      playerUid: user.playerUid || 'SP-7K4M-92QX',
-      name: user.name || user.fullName || 'Cricket Player',
-      username: (user.username || 'player').startsWith('@')
-        ? user.username
-        : `@${(user.username || 'player').replace(/^@/, '')}`,
-      role: user.role || 'Captain / All-Rounder',
-      style: user.style || user.battingStyle || 'RHB / Right-Arm Medium',
-      avatar: user.avatar || null,
-    };
+    activeUserOverride = formatPlayerRecord(user);
   },
 
   /**
-   * Reset user override back to default
+   * Seed local players in unit tests when Supabase is not active.
+   */
+  setLocalPlayers(players = []) {
+    localPlayers = Array.isArray(players) ? players.map(formatPlayerRecord).filter(Boolean) : [];
+  },
+
+  /**
+   * Reset overrides back to clean state.
    */
   resetCurrentUser() {
     activeUserOverride = null;
+    localPlayers = [];
   },
 
   /**
-   * Get current authenticated user
-   * Precedence:
-   * 1. Explicit override (if set via setCurrentUser)
-   * 2. Active logged-in user from useAuthStore
-   * 3. Default mock user (CURRENT_MOCK_USER - Rahul Kumar)
+   * Get current authenticated user from override or Zustand `useAuthStore`.
+   * Returns null if nobody is signed in.
    */
   async getCurrentUser() {
-    await delay(50);
     if (activeUserOverride) {
       return { ...activeUserOverride };
     }
@@ -63,80 +92,88 @@ export const playerService = {
         const authState = useAuthStore.getState();
         const authAccount = authState?.accountData;
         if (authAccount && (authAccount.id || authAccount.playerId)) {
-          const pId = authAccount.playerId || authAccount.id;
-          const pUid =
-            authAccount.playerUid ||
-            (authAccount.account && authAccount.account.playerUid);
-          const cricketProfile =
-            (authState.sportProfiles || []).find(
-              (p) => p.sport === (authState.activeSport || 'Cricket')
-            ) ||
-            (authState.sportProfiles || [])[0] ||
-            {};
-
-          return {
-            id: pId,
-            playerId: pId,
-            userId: pId,
-            playerUid: pUid || 'SP-7K4M-92QX',
-            name: authAccount.name || authAccount.fullName || 'Cricket Player',
-            username: (authAccount.username || 'player').startsWith('@')
-              ? authAccount.username
-              : `@${(authAccount.username || 'player').replace(/^@/, '')}`,
-            role: cricketProfile.role || 'Captain / All-Rounder',
-            style:
-              cricketProfile.battingStyle ||
-              cricketProfile.style ||
-              'RHB / Right-Arm Medium',
-            avatar: authAccount.avatar || null,
-          };
+          return formatPlayerRecord({
+            id: authAccount.playerId || authAccount.id,
+            playerUid: authAccount.playerUid,
+            account: authAccount,
+            sportProfiles: authState.sportProfiles || [],
+          });
         }
       }
     } catch {
-      // Fallback gracefully to CURRENT_MOCK_USER
+      // Ignore store read error
     }
 
-    return { ...CURRENT_MOCK_USER };
+    return null;
   },
 
   /**
-   * Get all registered mock players
+   * Get registered players from Supabase `public.profiles`.
    */
-  async getPlayers() {
-    await delay(100);
-    return [...MOCK_PLAYERS];
+  async getPlayers(limit = 50) {
+    if (isSupabaseConfigured()) {
+      const profiles = await listProfiles(limit);
+      return profiles.map(formatPlayerRecord).filter(Boolean);
+    }
+    return [...localPlayers];
   },
 
   /**
-   * Get player by internal playerId
+   * Get player by internal ID (UUID in Supabase or local test ID).
    */
   async getPlayerById(playerId) {
-    await delay(100);
-    if (activeUserOverride && (activeUserOverride.playerId === playerId || activeUserOverride.id === playerId)) {
+    if (!playerId) return null;
+
+    if (
+      activeUserOverride &&
+      (activeUserOverride.playerId === playerId || activeUserOverride.id === playerId)
+    ) {
       return { ...activeUserOverride };
     }
-    const player = MOCK_PLAYERS.find(
-      (p) => p.playerId === playerId || p.id === playerId
-    );
-    return player ? { ...player } : null;
+
+    if (isSupabaseConfigured() && isUuid(playerId)) {
+      const profile = await getProfileById(playerId);
+      return profile ? formatPlayerRecord(profile) : null;
+    }
+
+    const found = localPlayers.find((p) => p.playerId === playerId || p.id === playerId);
+    return found ? { ...found } : null;
   },
 
   /**
-   * Search player by public Player UID (e.g. "SP-7K4M-92QX")
-   * Trims whitespace and is case-insensitive.
+   * Search player by public Player UID (e.g. "SP-7K4M-92QX") or @username.
    */
-  async searchPlayersByUid(uid) {
-    await delay(250); // Simulate network round-trip for search
-    if (!uid || typeof uid !== 'string') return null;
+  async searchPlayersByUid(identifier) {
+    if (!identifier || typeof identifier !== 'string') return null;
 
-    const cleanUid = uid.trim().toUpperCase();
-    if (!cleanUid) return null;
+    const clean = identifier.trim();
+    if (!clean) return null;
 
-    let found = MOCK_PLAYERS.find(
-      (p) => p.playerUid && p.playerUid.toUpperCase() === cleanUid
+    if (isSupabaseConfigured()) {
+      const looksLikeUid = /^SP-/i.test(clean);
+      const profile = looksLikeUid
+        ? (await getProfileByPlayerUid(clean)) || (await getProfileByUsername(clean))
+        : (await getProfileByUsername(clean)) || (await getProfileByPlayerUid(clean));
+      return profile ? formatPlayerRecord(profile) : null;
+    }
+
+    const cleanUpper = clean.toUpperCase();
+    const cleanUsername = clean.toLowerCase().replace(/^@/, '');
+
+    let found = localPlayers.find(
+      (p) =>
+        (p.playerUid && p.playerUid.toUpperCase() === cleanUpper) ||
+        (p.username && p.username.toLowerCase().replace(/^@/, '') === cleanUsername)
     );
 
-    if (!found && activeUserOverride && activeUserOverride.playerUid?.toUpperCase() === cleanUid) {
+    if (
+      !found &&
+      activeUserOverride &&
+      ((activeUserOverride.playerUid &&
+        activeUserOverride.playerUid.toUpperCase() === cleanUpper) ||
+        (activeUserOverride.username &&
+          activeUserOverride.username.toLowerCase().replace(/^@/, '') === cleanUsername))
+    ) {
       found = activeUserOverride;
     }
 

@@ -6,7 +6,42 @@
 
 import { playerService } from '../src/services/playerService.js';
 import { teamService } from '../src/services/teamService.js';
-import { MOCK_PLAYERS, CURRENT_MOCK_USER } from '../src/state/mocks/mockPlayers.js';
+
+function buildFixturePlayers() {
+  const named = [
+    { id: 'usr_arjun', playerId: 'usr_arjun', playerUid: 'SP-9X2M-44KL', name: 'Arjun Mehta', username: '@arjunm', role: 'All-Rounder', style: 'RHB / RAM' },
+    { id: 'usr_rohit', playerId: 'usr_rohit', playerUid: 'SP-3B9V-11NZ', name: 'Rohit Verma', username: '@rohitv', role: 'Batsman', style: 'RHB' },
+    { id: 'usr_karthik', playerId: 'usr_karthik', playerUid: 'SP-5T7P-88QS', name: 'Karthik Raja', username: '@karthikr', role: 'Bowler', style: 'Right-Arm Fast' },
+  ];
+  for (let i = 4; i <= 20; i++) {
+    named.push({
+      id: `usr_fix_${i}`,
+      playerId: `usr_fix_${i}`,
+      playerUid: `SP-FIX0-00${String(i).padStart(2, '0')}`,
+      name: `Squad Player ${i}`,
+      username: `@player${i}`,
+      role: 'Player',
+      style: 'RHB',
+    });
+  }
+  return named;
+}
+
+const FIXTURE_PLAYERS = buildFixturePlayers();
+const FIXTURE_TEAM_B = {
+  id: 'team-002',
+  teamId: 'team-002',
+  name: 'Falcons CC',
+  shortName: 'FC',
+  location: 'Bengaluru',
+  ownerId: 'usr_fix_10',
+  captainId: 'usr_fix_10',
+  members: FIXTURE_PLAYERS.slice(0, 12).map((p, idx) => ({
+    ...p,
+    isCaptain: idx === 0,
+    status: 'accepted',
+  })),
+};
 
 let failedTests = 0;
 
@@ -24,9 +59,10 @@ async function runAcceptanceTests() {
   console.log('RUNNING FINALIZE CREATE TEAM ACCEPTANCE TESTS');
   console.log('====================================================\n');
 
-  // Reset stores
-  teamService.resetStore();
+  // Reset stores with isolated inline test fixtures (no src/ mocks)
+  teamService.resetStore([FIXTURE_TEAM_B]);
   playerService.resetCurrentUser();
+  playerService.setLocalPlayers(FIXTURE_PLAYERS);
 
   // Set logged in user as Charan (Test scenario user)
   const loggedInUser = {

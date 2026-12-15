@@ -1,37 +1,50 @@
 /**
- * Frontend Team Service
- * Service layer abstraction for team operations, squad management, and match drafts.
- * Currently operates on frontend state. Can be swapped with real API calls later.
+ * Team Service
+ * Service layer for team operations, squad management, invitations, and match drafts.
+ * Backed by Supabase (`src/api/teamApi.js`) when configured, with a clean empty
+ * in-memory store fallback (seedable in unit tests via `resetStore`).
  */
 
-import { INITIAL_MOCK_TEAMS } from '../state/mocks/mockTeams.js';
 import { playerService } from './playerService.js';
+import { isSupabaseConfigured } from '../api/supabase.js';
+import { isUuid } from '../api/profileApi.js';
+import {
+  addMemberToTeamInDb,
+  createTeamInDb,
+  fetchMyTeams,
+  fetchPendingTeamInvites,
+  fetchTeamById,
+  fetchTeams,
+  removeMemberFromTeamInDb,
+  respondToTeamInviteInDb,
+  searchTeamsInDb,
+} from '../api/teamApi.js';
 
-// In-memory frontend store of teams
-let teamsStore = JSON.parse(JSON.stringify(INITIAL_MOCK_TEAMS));
-
-// In-memory match draft store
+let teamsStore = [];
 let currentMatchDraft = null;
-
-// Simulate slight async network delay
-const delay = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const teamService = {
   /**
-   * Get all available teams
+   * Get all teams.
    */
   async getTeams() {
-    await delay(100);
+    if (isSupabaseConfigured()) {
+      return fetchTeams();
+    }
     return JSON.parse(JSON.stringify(teamsStore));
   },
 
   /**
-   * Get teams owned by or associated with the current user
+   * Get teams owned, captained, or joined by the current user.
    */
   async getMyTeams() {
-    await delay(100);
     const currentUser = await playerService.getCurrentUser();
+    if (!currentUser) return [];
+
     const creatorId = currentUser.playerId || currentUser.id;
+    if (isSupabaseConfigured() && isUuid(creatorId)) {
+      return fetchMyTeams(creatorId);
+    }
 
     const myTeams = teamsStore.filter((t) => {
       if (t.ownerId === creatorId || t.captainId === creatorId) return true;
@@ -47,10 +60,13 @@ export const teamService = {
   },
 
   /**
-   * Search teams by team name or short code
+   * Search teams by name or short code.
    */
   async searchTeams(query) {
-    await delay(150);
+    if (isSupabaseConfigured()) {
+      return searchTeamsInDb(query);
+    }
+
     if (!query || !query.trim()) {
       return JSON.parse(JSON.stringify(teamsStore));
     }
@@ -64,55 +80,58 @@ export const teamService = {
   },
 
   /**
-   * Get a single team by teamId
+   * Get a single team by ID.
    */
   async getTeam(teamId) {
-    await delay(80);
+    if (!teamId) return null;
+    if (isSupabaseConfigured() && isUuid(teamId)) {
+      return fetchTeamById(teamId);
+    }
     const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
     return team ? JSON.parse(JSON.stringify(team)) : null;
   },
 
   /**
-   * Get all members of a team (both accepted and pending)
+   * Get all members of a team (accepted + pending).
    */
   async getTeamMembers(teamId) {
-    await delay(80);
-    const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
+    const team = await this.getTeam(teamId);
     return team ? JSON.parse(JSON.stringify(team.members || [])) : [];
   },
 
   /**
-   * Get accepted squad members only (used for match readiness & Playing XI)
+   * Get accepted squad members only (for match readiness & Playing XI).
    */
   async getAcceptedSquad(teamId) {
-    await delay(80);
-    const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
-    if (!team) return [];
-    const accepted = (team.members || []).filter((m) => m.status === 'accepted');
-    return JSON.parse(JSON.stringify(accepted));
+    const members = await this.getTeamMembers(teamId);
+    return members.filter((m) => m.status === 'accepted');
   },
 
   /**
-   * Create a new team
-   * The authenticated user automatically becomes:
-   * 1. Team Owner (ownerId)
-   * 2. Team Captain (captainId)
-   * 3. Initial Squad Member (members[0], with isCaptain: true)
+   * Create a new team. Creator automatically becomes Owner, Captain, and accepted member #1.
    */
   async createTeam(
-    { name, shortName, location, logo, sport = 'Cricket', teamType = 'Club' },
+    { name, shortName, location, logo, description, sport = 'Cricket', teamType = 'Club' },
     customCreator = null
   ) {
-    await delay(200);
     const currentUser = customCreator || (await playerService.getCurrentUser());
+    if (!currentUser) {
+      throw new Error('You must be signed in to create a team.');
+    }
     const creatorId = currentUser.playerId || currentUser.id;
+
+    if (isSupabaseConfigured()) {
+      return createTeamInDb(
+        { name, shortName, location, logo, description },
+        creatorId
+      );
+    }
 
     const newTeamId = `team-${Date.now()}`;
     const cleanName = (name || '').trim();
     const cleanShort = (shortName || cleanName.slice(0, 3)).trim().toUpperCase();
     const cleanLocation = (location || 'Local Ground').trim();
 
-    // The creator is automatically Owner, Captain, and initial Squad Member
     const captainMember = {
       id: creatorId,
       playerId: creatorId,
@@ -150,19 +169,10 @@ export const teamService = {
   },
 
   /**
-   * Add a player to a team's squad
-   * Prevents duplicates (checks playerId and playerUid).
-   * Prevents adding creator/captain a second time.
-   * Squad size is NOT capped at 11 (can grow to 15, 20, 25, 30+).
-   * Returns { success: boolean, team?: object, error?: string }
+   * Add (or invite with `{ status: 'pending' }`) a player to a team's squad.
+   * Returns { success: boolean, team?: object, member?: object, error?: string }
    */
-  async addPlayerToTeam(teamId, playerOrId) {
-    await delay(150);
-    const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
-    if (!team) {
-      return { success: false, error: 'Team not found' };
-    }
-
+  async addPlayerToTeam(teamId, playerOrId, options = {}) {
     let playerObj = null;
     if (typeof playerOrId === 'string') {
       playerObj = await playerService.getPlayerById(playerOrId);
@@ -175,9 +185,30 @@ export const teamService = {
     }
 
     const playerId = playerObj.playerId || playerObj.id;
-    const playerUid = playerObj.playerUid;
+    const status = options.status || 'accepted';
 
-    // Check duplicate: already in team? (Prevent adding creator or existing member again)
+    if (isSupabaseConfigured() && isUuid(teamId)) {
+      try {
+        const currentUser = await playerService.getCurrentUser();
+        const invitedBy = options.invitedBy || currentUser?.id || null;
+        const updatedTeam = await addMemberToTeamInDb(teamId, playerId, {
+          invitedBy,
+          role: playerObj.role || 'Player',
+          status,
+        });
+        const member = (updatedTeam?.members || []).find((m) => m.playerId === playerId) || null;
+        return { success: true, team: updatedTeam, member };
+      } catch (err) {
+        return { success: false, error: err?.message || 'Failed to add player.' };
+      }
+    }
+
+    const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
+    if (!team) {
+      return { success: false, error: 'Team not found' };
+    }
+
+    const playerUid = playerObj.playerUid;
     const alreadyExists = (team.members || []).some(
       (m) =>
         m.playerId === playerId ||
@@ -189,7 +220,6 @@ export const teamService = {
       return { success: false, error: 'Player is already in this team.' };
     }
 
-    // Add to squad
     const newMember = {
       id: playerId,
       playerId: playerId,
@@ -200,7 +230,7 @@ export const teamService = {
       role: playerObj.role || 'Squad Member',
       style: playerObj.style || 'Cricket Player',
       isCaptain: playerId === team.captainId,
-      status: 'accepted',
+      status,
       avatar: playerObj.avatar || null,
     };
 
@@ -214,11 +244,66 @@ export const teamService = {
   },
 
   /**
-   * Remove a player from team squad
-   * Captain / Owner cannot be removed.
+   * Send a pending team invitation to a player.
+   */
+  async invitePlayerToTeam(teamId, playerOrId, invitedBy = null) {
+    return this.addPlayerToTeam(teamId, playerOrId, { invitedBy, status: 'pending' });
+  },
+
+  /**
+   * Respond to a pending team invitation ('accepted' or 'rejected').
+   */
+  async respondToInvite(teamId, playerId, status) {
+    if (isSupabaseConfigured() && isUuid(teamId) && isUuid(playerId)) {
+      try {
+        const updatedTeam = await respondToTeamInviteInDb(teamId, playerId, status);
+        return { success: true, team: updatedTeam };
+      } catch (err) {
+        return { success: false, error: err?.message || 'Unable to respond to invitation.' };
+      }
+    }
+
+    const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
+    if (!team) return { success: false, error: 'Team not found' };
+
+    if (status === 'rejected') {
+      team.members = (team.members || []).filter((m) => m.playerId !== playerId && m.id !== playerId);
+    } else {
+      team.members = (team.members || []).map((m) =>
+        m.playerId === playerId || m.id === playerId ? { ...m, status: 'accepted' } : m
+      );
+    }
+    return { success: true, team: JSON.parse(JSON.stringify(team)) };
+  },
+
+  /**
+   * Fetch pending team invitations for a player.
+   */
+  async getPendingInvites(playerId) {
+    if (isSupabaseConfigured() && isUuid(playerId)) {
+      return fetchPendingTeamInvites(playerId);
+    }
+    return [];
+  },
+
+  /**
+   * Remove a squad member from a team (Captain / Owner cannot be removed).
    */
   async removePlayerFromTeam(teamId, playerId) {
-    await delay(100);
+    if (isSupabaseConfigured() && isUuid(teamId)) {
+      try {
+        const team = await fetchTeamById(teamId);
+        if (!team) return { success: false, error: 'Team not found' };
+        if (playerId === team.captainId || playerId === team.ownerId) {
+          return { success: false, error: 'Cannot remove the Team Captain / Owner.' };
+        }
+        const updatedTeam = await removeMemberFromTeamInDb(teamId, playerId);
+        return { success: true, team: updatedTeam };
+      } catch (err) {
+        return { success: false, error: err?.message || 'Failed to remove player.' };
+      }
+    }
+
     const team = teamsStore.find((t) => t.id === teamId || t.teamId === teamId);
     if (!team) {
       return { success: false, error: 'Team not found' };
@@ -239,11 +324,9 @@ export const teamService = {
   },
 
   /**
-   * Save Match Draft State
-   * Kept separate from permanent team squad. Does NOT mutate team.members.
+   * Save Match Draft State (kept separate from permanent team squad).
    */
   async createMatchDraft(draft) {
-    await delay(100);
     currentMatchDraft = {
       teamAId: draft.teamAId,
       teamBId: draft.teamBId,
@@ -255,18 +338,17 @@ export const teamService = {
   },
 
   /**
-   * Get current match draft
+   * Get current match draft.
    */
   async getMatchDraft() {
-    await delay(50);
     return currentMatchDraft ? { ...currentMatchDraft } : null;
   },
 
   /**
-   * Reset teams store back to initial mock data (useful for test resets)
+   * Reset local teams store (optionally seeding teams in unit tests).
    */
-  resetStore() {
-    teamsStore = JSON.parse(JSON.stringify(INITIAL_MOCK_TEAMS));
+  resetStore(seedTeams = []) {
+    teamsStore = Array.isArray(seedTeams) ? JSON.parse(JSON.stringify(seedTeams)) : [];
     currentMatchDraft = null;
   },
 };

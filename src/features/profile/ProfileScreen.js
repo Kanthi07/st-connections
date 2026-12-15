@@ -7,6 +7,9 @@ import AsyncStorageRaw from '@react-native-async-storage/async-storage';
 const AsyncStorage = AsyncStorageRaw?.default || AsyncStorageRaw;
 import { useAuthStore } from '../../state/stores/authStore';
 import { getUserById, updateUserProfile } from '../../state/repositories/userRepository';
+import { isSupabaseConfigured } from '../../api/supabase';
+import { signOut as supabaseSignOut } from '../../api/authApi';
+import { getProfileById, isUuid, upsertProfile } from '../../api/profileApi';
 import { useMatches } from '../../state/context/MatchContext';
 import { calculatePlayerStats } from '../../services/playerStatsService';
 
@@ -86,7 +89,10 @@ export default function ProfileScreen({ route }) {
         return;
       }
       try {
-        const stored = await getUserById(targetId);
+        const stored =
+          isSupabaseConfigured() && isUuid(targetId)
+            ? await getProfileById(targetId)
+            : await getUserById(targetId);
         if (isMounted) {
           if (stored) {
             setProfileData(stored);
@@ -160,10 +166,15 @@ export default function ProfileScreen({ route }) {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
-      // 1. Wipe session from Zustand auth store
+      // 1. Sign out of Supabase Auth if configured
+      if (isSupabaseConfigured()) {
+        await supabaseSignOut();
+      }
+
+      // 2. Wipe session from Zustand auth store
       logout();
 
-      // 2. Clear active session in AsyncStorage
+      // 3. Clear active session in AsyncStorage
       await AsyncStorage.removeItem('sports-app-auth');
 
       // 3. Close modals
@@ -211,9 +222,22 @@ export default function ProfileScreen({ route }) {
         primaryTeam: editTeam.trim() || primaryTeam,
       };
 
-      // 1. Persist to storage repository
+      // 1. Persist to Supabase (when UUID + configured) or local repository
       if (effectiveAccount?.id) {
-        await updateUserProfile(effectiveAccount.id, updatedAccount, updatedSportProfile);
+        if (isSupabaseConfigured() && isUuid(effectiveAccount.id)) {
+          await upsertProfile(effectiveAccount.id, {
+            name: updatedAccount.name,
+            username: updatedAccount.username,
+            location: updatedAccount.location,
+            avatar: updatedAccount.avatar,
+            role: updatedSportProfile.role,
+            battingStyle: updatedSportProfile.battingStyle,
+            bowlingStyle: updatedSportProfile.bowlingStyle,
+            experience: updatedSportProfile.experience,
+          });
+        } else {
+          await updateUserProfile(effectiveAccount.id, updatedAccount, updatedSportProfile);
+        }
       }
 
       // 2. Update Zustand store
@@ -362,12 +386,13 @@ export default function ProfileScreen({ route }) {
             <Text className="text-black text-[13px] font-bold">Edit Profile</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity 
-            onPress={() => navigation.navigate('Messages')}
-            className="flex-1 flex-row bg-[#23c55e] py-2.5 rounded-lg items-center justify-center"
+          <TouchableOpacity
+            disabled
+            accessibilityState={{ disabled: true }}
+            className="flex-1 flex-row bg-[#1a1a1a] border border-[#2a2a2a] py-2.5 rounded-lg items-center justify-center opacity-50"
           >
-            <MaterialCommunityIcons name="chat-outline" size={18} color="#000" style={{ marginRight: 6 }} />
-            <Text className="text-black text-[13px] font-bold">Message</Text>
+            <MaterialCommunityIcons name="chat-outline" size={18} color="#888888" style={{ marginRight: 6 }} />
+            <Text className="text-[#888888] text-[13px] font-bold">Message</Text>
           </TouchableOpacity>
         )}
 
@@ -544,7 +569,11 @@ export default function ProfileScreen({ route }) {
           <View className="bg-[#121212] rounded-xl border border-[#222222] p-4 flex-1 ml-2 mb-4">
             <View className="flex-row justify-between items-center mb-3">
               <Text className="text-white text-[13px] font-bold">Teams</Text>
-              <TouchableOpacity><Text className="text-[#23c55e] text-xs font-bold">See All</Text></TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => navigation.navigate('MyTeams', { returnDestination: 'Profile' })}
+              >
+                <Text className="text-[#23c55e] text-xs font-bold">See All</Text>
+              </TouchableOpacity>
             </View>
 
             {teams && teams.length > 0 ? (

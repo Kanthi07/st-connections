@@ -6,6 +6,8 @@ import { useTheme } from '../../shared/theme/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
 import { getUserByCredentials } from '../../state/repositories/userRepository';
+import { isSupabaseConfigured } from '../../api/supabase';
+import { signInWithEmail, signInWithGoogle } from '../../api/authApi';
 
 export default function LoginScreen() {
   const { theme } = useTheme();
@@ -16,17 +18,27 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
-  // Authenticate user against persistent user repository
+  // Authenticate user against Supabase (when configured) or local fallback repository
   const handleSignIn = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Missing Credentials', 'Please fill in both your email/username and password.');
+      Alert.alert('Missing Credentials', 'Please fill in both your email and password.');
       return;
     }
 
     setIsLoading(true);
     try {
       const enteredInput = email.trim();
+
+      if (isSupabaseConfigured()) {
+        const { appUser } = await signInWithEmail(enteredInput, password);
+        if (appUser) {
+          login(appUser.account, appUser.sportProfiles, appUser.activeSport || 'Cricket');
+        }
+        return;
+      }
+
       const user = await getUserByCredentials(enteredInput, password);
 
       if (user) {
@@ -39,9 +51,29 @@ export default function LoginScreen() {
       }
     } catch (err) {
       console.error('Sign in error:', err);
-      Alert.alert('Sign In Error', 'Unable to sign in. Please try again.');
+      Alert.alert('Sign In Error', err?.message || 'Unable to sign in. Please try again.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (!isSupabaseConfigured()) {
+      Alert.alert('Supabase Not Configured', 'Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_KEY to .env.local to enable Google Login.');
+      return;
+    }
+
+    setIsGoogleLoading(true);
+    try {
+      const result = await signInWithGoogle();
+      if (result?.appUser) {
+        login(result.appUser.account, result.appUser.sportProfiles, result.appUser.activeSport || 'Cricket');
+      }
+    } catch (err) {
+      console.error('Google sign in error:', err);
+      Alert.alert('Google Sign In Error', err?.message || 'Unable to sign in with Google.');
+    } finally {
+      setIsGoogleLoading(false);
     }
   };
 
@@ -91,7 +123,10 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity className="self-end mt-3 mb-5">
+          <TouchableOpacity
+            className="self-end mt-3 mb-5"
+            onPress={() => navigation.navigate('ForgotPassword')}
+          >
             <Text className="text-sm" style={{ color: theme.text }}>Forgot Password?</Text>
           </TouchableOpacity>
 
@@ -119,9 +154,17 @@ export default function LoginScreen() {
         <TouchableOpacity
           className="h-14 flex-row rounded-xl border justify-center items-center mb-6"
           style={{ backgroundColor: theme.inputBg, borderColor: theme.inputBorder }}
+          onPress={handleGoogleSignIn}
+          disabled={isGoogleLoading}
         >
-          <Text className="text-lg font-bold mr-3" style={{ color: theme.text }}>G</Text>
-          <Text className="text-base font-semibold" style={{ color: theme.text }}>Continue with Google</Text>
+          {isGoogleLoading ? (
+            <ActivityIndicator color={theme.text} />
+          ) : (
+            <>
+              <Text className="text-lg font-bold mr-3" style={{ color: theme.text }}>G</Text>
+              <Text className="text-base font-semibold" style={{ color: theme.text }}>Continue with Google</Text>
+            </>
+          )}
         </TouchableOpacity>
 
         {/* Footer */}

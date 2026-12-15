@@ -16,8 +16,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useMatches } from '../../state/context/MatchContext';
 import { playerService } from '../../services/playerService';
 import { teamService } from '../../services/teamService';
-import { CURRENT_MOCK_USER } from '../../state/mocks/mockPlayers';
-import { INITIAL_MOCK_TEAMS } from '../../state/mocks/mockTeams';
 import ResumeTaskCard from '../../shared/components/ResumeTaskCard';
 import { tournamentService } from '../../services/tournamentService';
 import { getActiveRecoveryTask } from '../../shared/utils/taskRecovery';
@@ -49,22 +47,22 @@ export default function CreateScreen({ navigation }) {
   // State Machine: 0 = Hub, 1 = Details, 2 = Setup (Review), 3 = Toss, 4 = Playing XI, 5 = Opening Players, 6 = Match Ready, 7 = Live Preview
   const [activeStep, setActiveStep] = useState(0);
 
-  // Available Teams from frontend teamService
-  const [availableTeams, setAvailableTeams] = useState(INITIAL_MOCK_TEAMS);
+  // Available Teams from teamService (Supabase when configured)
+  const [availableTeams, setAvailableTeams] = useState([]);
 
-  // Teams State (Default to mock teams)
-  const [teamA, setTeamA] = useState(INITIAL_MOCK_TEAMS[0]);
-  const [teamB, setTeamB] = useState(INITIAL_MOCK_TEAMS[1]);
+  // Teams State
+  const [teamA, setTeamA] = useState(null);
+  const [teamB, setTeamB] = useState(null);
 
-  // Current authenticated mock user (Requirement 24)
-  const [currentUser, setCurrentUser] = useState(CURRENT_MOCK_USER);
+  // Current authenticated user
+  const [currentUser, setCurrentUser] = useState(null);
 
   // Match Draft State (Requirement 16 & 18)
   const [matchDraft, setMatchDraft] = useState({
-    teamAId: INITIAL_MOCK_TEAMS[0].id,
-    teamBId: INITIAL_MOCK_TEAMS[1].id,
-    teamAPlayingXI: (INITIAL_MOCK_TEAMS[0].members || []).slice(0, 11).map((p) => p.id),
-    teamBPlayingXI: (INITIAL_MOCK_TEAMS[1].members || []).slice(0, 11).map((p) => p.id),
+    teamAId: null,
+    teamBId: null,
+    teamAPlayingXI: [],
+    teamBPlayingXI: [],
   });
 
   // Team Selection / Creation Modal State
@@ -110,12 +108,8 @@ export default function CreateScreen({ navigation }) {
   const [tossDecision, setTossDecision] = useState('Bat'); // 'Bat' | 'Bowl'
 
   // Playing XI Selection State (Ids of selected players - Exactly 11 players per team)
-  const [selectedXI_A, setSelectedXI_A] = useState(
-    (INITIAL_MOCK_TEAMS[0].members || []).slice(0, 11).map((p) => p.id)
-  );
-  const [selectedXI_B, setSelectedXI_B] = useState(
-    (INITIAL_MOCK_TEAMS[1].members || []).slice(0, 11).map((p) => p.id)
-  );
+  const [selectedXI_A, setSelectedXI_A] = useState([]);
+  const [selectedXI_B, setSelectedXI_B] = useState([]);
 
   // Opening Players State
   const [strikerId, setStrikerId] = useState(null);
@@ -136,7 +130,10 @@ export default function CreateScreen({ navigation }) {
       (async () => {
         try {
           const user = await playerService.getCurrentUser();
-          const uId = user?.id || user?.playerId || currentUser?.id || 'usr_arjun123';
+          if (isMounted && user) {
+            setCurrentUser(user);
+          }
+          const uId = user?.id || user?.playerId || currentUser?.id || null;
           const tournaments = await tournamentService.getUserTournaments(uId);
           if (isMounted) {
             const task = getActiveRecoveryTask({
@@ -152,7 +149,7 @@ export default function CreateScreen({ navigation }) {
     }, [currentUser?.id, matches])
   );
 
-  // Load mock user and teams from services on mount
+  // Load authenticated user and teams from services on mount
   useEffect(() => {
     let isMounted = true;
     async function loadInitialData() {
@@ -163,27 +160,27 @@ export default function CreateScreen({ navigation }) {
         }
 
         const teams = await teamService.getTeams();
-        if (isMounted && Array.isArray(teams) && teams.length >= 2) {
+        if (isMounted && Array.isArray(teams)) {
           setAvailableTeams(teams);
-          const initialTeamA = teams[0];
-          const initialTeamB = teams[1];
+          const initialTeamA = teams[0] || null;
+          const initialTeamB = teams[1] || null;
           setTeamA(initialTeamA);
           setTeamB(initialTeamB);
 
-          const xiA = (initialTeamA.members || []).slice(0, 11).map((p) => p.id);
-          const xiB = (initialTeamB.members || []).slice(0, 11).map((p) => p.id);
+          const xiA = initialTeamA ? getActiveMembers(initialTeamA).slice(0, 11).map((p) => p.id) : [];
+          const xiB = initialTeamB ? getActiveMembers(initialTeamB).slice(0, 11).map((p) => p.id) : [];
           setSelectedXI_A(xiA);
           setSelectedXI_B(xiB);
 
           setMatchDraft({
-            teamAId: initialTeamA.id,
-            teamBId: initialTeamB.id,
+            teamAId: initialTeamA?.id || null,
+            teamBId: initialTeamB?.id || null,
             teamAPlayingXI: xiA,
             teamBPlayingXI: xiB,
           });
         }
       } catch (err) {
-        console.warn('Error loading mock data from services:', err);
+        console.warn('Error loading teams/user from services:', err);
       }
     }
     loadInitialData();
@@ -222,10 +219,18 @@ export default function CreateScreen({ navigation }) {
   const firstInningsBattingTeam = tossDecision === 'Bat' ? winnerTeam : loserTeam;
   const firstInningsBowlingTeam = tossDecision === 'Bat' ? loserTeam : winnerTeam;
 
-  const battingSquad = firstInningsBattingTeam.id === teamA.id ? getActiveMembers(teamA) : getActiveMembers(teamB);
-  const bowlingSquad = firstInningsBowlingTeam.id === teamA.id ? getActiveMembers(teamA) : getActiveMembers(teamB);
-  const battingXI_Ids = firstInningsBattingTeam.id === teamA.id ? selectedXI_A : selectedXI_B;
-  const bowlingXI_Ids = firstInningsBowlingTeam.id === teamA.id ? selectedXI_A : selectedXI_B;
+  const battingSquad = firstInningsBattingTeam?.id && firstInningsBattingTeam.id === teamA?.id
+    ? getActiveMembers(teamA)
+    : getActiveMembers(teamB);
+  const bowlingSquad = firstInningsBowlingTeam?.id && firstInningsBowlingTeam.id === teamA?.id
+    ? getActiveMembers(teamA)
+    : getActiveMembers(teamB);
+  const battingXI_Ids = firstInningsBattingTeam?.id && firstInningsBattingTeam.id === teamA?.id
+    ? selectedXI_A
+    : selectedXI_B;
+  const bowlingXI_Ids = firstInningsBowlingTeam?.id && firstInningsBowlingTeam.id === teamA?.id
+    ? selectedXI_A
+    : selectedXI_B;
 
   const battingXIPlayers = battingSquad.filter((p) => battingXI_Ids.includes(p.id));
   const bowlingXIPlayers = bowlingSquad.filter((p) => bowlingXI_Ids.includes(p.id));
@@ -257,7 +262,7 @@ export default function CreateScreen({ navigation }) {
         }
       }
     }
-  }, [activeStep, firstInningsBattingTeam.id, selectedXI_A, selectedXI_B]);
+  }, [activeStep, firstInningsBattingTeam?.id, selectedXI_A, selectedXI_B]);
 
   // Player toggle for Playing XI (Requirement 14 & 15: Exactly 11 players, block 12th)
   const togglePlayerXI_A = (id) => {
@@ -328,6 +333,11 @@ export default function CreateScreen({ navigation }) {
 
   // Team A / Team B Validation before entering match steps (Requirement 13 & 26)
   const handleValidateMatchTeams = (nextStep = 2) => {
+    if (!teamA || !teamB) {
+      Alert.alert('Select Teams', 'Please select or create both Team A and Team B first.');
+      return false;
+    }
+
     if (teamA.id === teamB.id) {
       Alert.alert('Invalid Selection', 'Please select two different teams.');
       return false;
@@ -495,13 +505,19 @@ export default function CreateScreen({ navigation }) {
     }
   };
 
-  // Add Player to current team's local squad state (Requirement 4 & 5)
-  const handleAddPlayerToSquad = async () => {
+  // Add or Invite Player to current team's squad
+  const handleAddPlayerToSquad = async (inviteOnly = false) => {
     if (!searchedPlayer || !managingSquadTeam) return;
 
     setIsInvitingPlayer(true);
     try {
-      const result = await teamService.addPlayerToTeam(managingSquadTeam.id, searchedPlayer);
+      const result = inviteOnly
+        ? await teamService.invitePlayerToTeam(
+            managingSquadTeam.id,
+            searchedPlayer,
+            currentUser?.id || currentUser?.playerId || null
+          )
+        : await teamService.addPlayerToTeam(managingSquadTeam.id, searchedPlayer);
 
       if (!result.success) {
         setSearchPlayerError(result.error || 'Failed to add player.');
@@ -520,8 +536,10 @@ export default function CreateScreen({ navigation }) {
       setSearchPlayerError('');
 
       Alert.alert(
-        'Player Added',
-        `${searchedPlayer.name} has been added to ${result.team.name} squad.`
+        inviteOnly ? 'Invitation Sent' : 'Player Added',
+        inviteOnly
+          ? `Invitation sent to ${searchedPlayer.name} for ${result.team.name}. They can accept it from Notifications.`
+          : `${searchedPlayer.name} has been added to ${result.team.name} squad.`
       );
     } catch (err) {
       console.error('Error adding player:', err);
@@ -566,8 +584,42 @@ export default function CreateScreen({ navigation }) {
     );
   };
 
+  // Accept / cancel pending squad invitation
+  const handleAcceptInvite = async (playerId) => {
+    if (!managingSquadTeam) return;
+    const result = await teamService.respondToInvite(managingSquadTeam.id, playerId, 'accepted');
+    if (result.success) {
+      setManagingSquadTeam(result.team);
+      const updatedTeams = await teamService.getTeams();
+      setAvailableTeams(updatedTeams);
+      if (teamA?.id === result.team.id) setTeamA(result.team);
+      if (teamB?.id === result.team.id) setTeamB(result.team);
+    } else {
+      Alert.alert('Error', result.error || 'Failed to accept invitation.');
+    }
+  };
+
+  const handleRejectInvite = async (playerId) => {
+    if (!managingSquadTeam) return;
+    const result = await teamService.removePlayerFromTeam(managingSquadTeam.id, playerId);
+    if (result.success) {
+      setManagingSquadTeam(result.team);
+      const updatedTeams = await teamService.getTeams();
+      setAvailableTeams(updatedTeams);
+      if (teamA?.id === result.team.id) setTeamA(result.team);
+      if (teamB?.id === result.team.id) setTeamB(result.team);
+    } else {
+      Alert.alert('Error', result.error || 'Failed to cancel invitation.');
+    }
+  };
+
   // Start Match & Transition to Live Scoring
   const handleStartMatch = () => {
+    if (!teamA || !teamB) {
+      Alert.alert('Select Teams', 'Please select or create both teams before starting.');
+      return;
+    }
+
     const baseXI_A = getActiveMembers(teamA).filter((p) => selectedXI_A.includes(p.id));
     const baseXI_B = getActiveMembers(teamB).filter((p) => selectedXI_B.includes(p.id));
 
@@ -581,13 +633,16 @@ export default function CreateScreen({ navigation }) {
     const wicketkeeper =
       bowlingXIPlayers.find((p) => p.id === wicketkeeperId) || bowlingXIPlayers[0];
 
+    const creatorId = currentUser?.id || currentUser?.playerId || null;
+    const creatorUid = currentUser?.playerUid || null;
+
     const newMatchData = {
       id: `match_${Date.now()}`,
-      createdBy: CURRENT_MOCK_USER?.playerId || 'usr_arjun123',
-      creatorId: CURRENT_MOCK_USER?.playerId || 'usr_arjun123',
-      ownerId: CURRENT_MOCK_USER?.playerId || 'usr_arjun123',
-      scorerId: CURRENT_MOCK_USER?.playerId || 'usr_arjun123',
-      scorers: [CURRENT_MOCK_USER?.playerId || 'usr_arjun123', CURRENT_MOCK_USER?.playerUid || 'SP-7K4M-92QX', 'usr_arjun123'],
+      createdBy: creatorId,
+      creatorId: creatorId,
+      ownerId: creatorId,
+      scorerId: creatorId,
+      scorers: [creatorId, creatorUid].filter(Boolean),
       teamA: teamA.name,
       teamB: teamB.name,
       teamAId: teamA.id,
@@ -606,10 +661,10 @@ export default function CreateScreen({ navigation }) {
       date: matchDate,
       time: matchTime,
       oversPerInnings,
-      tossWinner: winnerTeam.name,
+      tossWinner: winnerTeam?.name || teamA.name,
       decision: tossDecision,
-      firstInningsBattingTeam: firstInningsBattingTeam.name,
-      firstInningsBowlingTeam: firstInningsBowlingTeam.name,
+      firstInningsBattingTeam: firstInningsBattingTeam?.name || teamA.name,
+      firstInningsBowlingTeam: firstInningsBowlingTeam?.name || teamB.name,
       playingXI_A: baseXI_A,
       playingXI_B: baseXI_B,
       firstInningsSetup: {
@@ -802,6 +857,20 @@ export default function CreateScreen({ navigation }) {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity
+          onPress={() => navigation.navigate('MyTeams', { returnDestination: 'Create' })}
+          className="flex-row items-center justify-between bg-[#121212] rounded-2xl p-4 border border-[#222222] mb-4"
+        >
+          <View className="flex-row items-center">
+            <MaterialCommunityIcons name="shield-account-outline" size={26} color="#23c55e" style={{ marginRight: 12 }} />
+            <View>
+              <Text className="text-white text-[15px] font-bold mb-0.5">My Teams</Text>
+              <Text className="text-[#888888] text-[11px]">View created & joined squads</Text>
+            </View>
+          </View>
+          <Feather name="chevron-right" size={20} color="#888888" />
+        </TouchableOpacity>
+
         <TouchableOpacity className="flex-row items-center justify-between bg-[#1a1a1a] rounded-2xl p-4 border border-[#222222]">
           <View className="flex-row items-center">
             <Ionicons name="flash" size={24} color="#f1c40f" style={{ marginRight: 12 }} />
@@ -834,37 +903,53 @@ export default function CreateScreen({ navigation }) {
             onPress={() => setTeamPickerSlot('A')}
             className="flex-row items-center flex-1 mr-2"
           >
-            <Image
-              source={{ uri: teamA.logo }}
-              className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a]"
-            />
+            {teamA?.logo ? (
+              <Image
+                source={{ uri: teamA.logo }}
+                className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a]"
+              />
+            ) : (
+              <View className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a] border border-[#333] items-center justify-center">
+                <Feather name="shield" size={18} color="#888" />
+              </View>
+            )}
             <View className="flex-1">
               <Text className="text-[#888888] text-xs font-semibold uppercase tracking-wider mb-0.5">
                 Team A (Home)
               </Text>
-              <Text className="text-white text-base font-bold">{teamA.name}</Text>
-              <Text
-                className={`text-[11px] font-medium mt-0.5 ${
-                  getActiveMembers(teamA).length >= 11 ? 'text-[#23c55e]' : 'text-[#f1c40f]'
-                }`}
-              >
-                {teamA.location || 'Local Ground'} • {getActiveMembers(teamA).length} players{' '}
-                {getActiveMembers(teamA).length >= 11 ? '✓ Ready' : `(Need ${11 - getActiveMembers(teamA).length})`}
+              <Text className="text-white text-base font-bold">
+                {teamA ? teamA.name : 'Select or Create Team A'}
               </Text>
+              {teamA ? (
+                <Text
+                  className={`text-[11px] font-medium mt-0.5 ${
+                    getActiveMembers(teamA).length >= 11 ? 'text-[#23c55e]' : 'text-[#f1c40f]'
+                  }`}
+                >
+                  {teamA.location || 'Local Ground'} • {getActiveMembers(teamA).length} players{' '}
+                  {getActiveMembers(teamA).length >= 11 ? '✓ Ready' : `(Need ${11 - getActiveMembers(teamA).length})`}
+                </Text>
+              ) : (
+                <Text className="text-[11px] text-[#888888] mt-0.5">
+                  Tap to choose or create a team
+                </Text>
+              )}
             </View>
           </TouchableOpacity>
           <View className="flex-row items-center">
-            <TouchableOpacity
-              onPress={() => setManagingSquadTeam(teamA)}
-              className="bg-[#1e2e1e] px-2.5 py-1.5 rounded-lg border border-[#23c55e]/40 mr-2"
-            >
-              <Text className="text-xs text-[#23c55e] font-bold">Squad</Text>
-            </TouchableOpacity>
+            {teamA && (
+              <TouchableOpacity
+                onPress={() => setManagingSquadTeam(teamA)}
+                className="bg-[#1e2e1e] px-2.5 py-1.5 rounded-lg border border-[#23c55e]/40 mr-2"
+              >
+                <Text className="text-xs text-[#23c55e] font-bold">Squad</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               onPress={() => setTeamPickerSlot('A')}
               className="bg-[#1a1a1a] px-3 py-1.5 rounded-lg border border-[#333]"
             >
-              <Text className="text-xs text-white font-bold">Change</Text>
+              <Text className="text-xs text-white font-bold">{teamA ? 'Change' : 'Select'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -875,37 +960,53 @@ export default function CreateScreen({ navigation }) {
             onPress={() => setTeamPickerSlot('B')}
             className="flex-row items-center flex-1 mr-2"
           >
-            <Image
-              source={{ uri: teamB.logo }}
-              className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a]"
-            />
+            {teamB?.logo ? (
+              <Image
+                source={{ uri: teamB.logo }}
+                className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a]"
+              />
+            ) : (
+              <View className="w-11 h-11 rounded-full mr-3 bg-[#1a1a1a] border border-[#333] items-center justify-center">
+                <Feather name="shield" size={18} color="#888" />
+              </View>
+            )}
             <View className="flex-1">
               <Text className="text-[#888888] text-xs font-semibold uppercase tracking-wider mb-0.5">
                 Team B (Opponent)
               </Text>
-              <Text className="text-white text-base font-bold">{teamB.name}</Text>
-              <Text
-                className={`text-[11px] font-medium mt-0.5 ${
-                  getActiveMembers(teamB).length >= 11 ? 'text-[#23c55e]' : 'text-[#f1c40f]'
-                }`}
-              >
-                {teamB.location || 'Local Ground'} • {getActiveMembers(teamB).length} players{' '}
-                {getActiveMembers(teamB).length >= 11 ? '✓ Ready' : `(Need ${11 - getActiveMembers(teamB).length})`}
+              <Text className="text-white text-base font-bold">
+                {teamB ? teamB.name : 'Select or Create Team B'}
               </Text>
+              {teamB ? (
+                <Text
+                  className={`text-[11px] font-medium mt-0.5 ${
+                    getActiveMembers(teamB).length >= 11 ? 'text-[#23c55e]' : 'text-[#f1c40f]'
+                  }`}
+                >
+                  {teamB.location || 'Local Ground'} • {getActiveMembers(teamB).length} players{' '}
+                  {getActiveMembers(teamB).length >= 11 ? '✓ Ready' : `(Need ${11 - getActiveMembers(teamB).length})`}
+                </Text>
+              ) : (
+                <Text className="text-[11px] text-[#888888] mt-0.5">
+                  Tap to choose or create a team
+                </Text>
+              )}
             </View>
           </TouchableOpacity>
           <View className="flex-row items-center">
-            <TouchableOpacity
-              onPress={() => setManagingSquadTeam(teamB)}
-              className="bg-[#1e2e1e] px-2.5 py-1.5 rounded-lg border border-[#23c55e]/40 mr-2"
-            >
-              <Text className="text-xs text-[#23c55e] font-bold">Squad</Text>
-            </TouchableOpacity>
+            {teamB && (
+              <TouchableOpacity
+                onPress={() => setManagingSquadTeam(teamB)}
+                className="bg-[#1e2e1e] px-2.5 py-1.5 rounded-lg border border-[#23c55e]/40 mr-2"
+              >
+                <Text className="text-xs text-[#23c55e] font-bold">Squad</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               onPress={() => setTeamPickerSlot('B')}
               className="bg-[#1a1a1a] px-3 py-1.5 rounded-lg border border-[#333]"
             >
-              <Text className="text-xs text-white font-bold">Change</Text>
+              <Text className="text-xs text-white font-bold">{teamB ? 'Change' : 'Select'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1058,13 +1159,13 @@ export default function CreateScreen({ navigation }) {
 
         <View className="flex-row justify-between items-center bg-[#121212] rounded-2xl p-6 border border-[#222222] mb-6">
           <View className="items-center flex-1">
-            <Image source={{ uri: teamA.logo }} className="w-[70px] h-[70px] rounded-full bg-[#1a1a1a] mb-3" />
-            <Text className="text-white text-sm font-bold text-center">{teamA.name}</Text>
+            <Image source={{ uri: teamA?.logo }} className="w-[70px] h-[70px] rounded-full bg-[#1a1a1a] mb-3" />
+            <Text className="text-white text-sm font-bold text-center">{teamA?.name || 'Team A'}</Text>
           </View>
           <Text className="text-[#888888] text-base font-bold mx-4">VS</Text>
           <View className="items-center flex-1">
-            <Image source={{ uri: teamB.logo }} className="w-[70px] h-[70px] rounded-full bg-[#1a1a1a] mb-3" />
-            <Text className="text-white text-sm font-bold text-center">{teamB.name}</Text>
+            <Image source={{ uri: teamB?.logo }} className="w-[70px] h-[70px] rounded-full bg-[#1a1a1a] mb-3" />
+            <Text className="text-white text-sm font-bold text-center">{teamB?.name || 'Team B'}</Text>
           </View>
         </View>
 
@@ -1131,7 +1232,7 @@ export default function CreateScreen({ navigation }) {
             onPress={() => setTossWinner('A')}
           >
             <Image
-              source={{ uri: teamA.logo }}
+              source={{ uri: teamA?.logo }}
               className="w-10 h-10 rounded-full mb-2 bg-[#1a1a1a]"
             />
             <Text
@@ -1139,7 +1240,7 @@ export default function CreateScreen({ navigation }) {
                 tossWinner === 'A' ? 'text-[#23c55e]' : 'text-white'
               }`}
             >
-              {teamA.name}
+              {teamA?.name || 'Team A'}
             </Text>
             <Text className="text-[#888888] text-[10px] mt-0.5">Team A</Text>
           </TouchableOpacity>
@@ -1153,7 +1254,7 @@ export default function CreateScreen({ navigation }) {
             onPress={() => setTossWinner('B')}
           >
             <Image
-              source={{ uri: teamB.logo }}
+              source={{ uri: teamB?.logo }}
               className="w-10 h-10 rounded-full mb-2 bg-[#1a1a1a]"
             />
             <Text
@@ -1161,7 +1262,7 @@ export default function CreateScreen({ navigation }) {
                 tossWinner === 'B' ? 'text-[#23c55e]' : 'text-white'
               }`}
             >
-              {teamB.name}
+              {teamB?.name || 'Team B'}
             </Text>
             <Text className="text-[#888888] text-[10px] mt-0.5">Team B</Text>
           </TouchableOpacity>
@@ -1223,11 +1324,11 @@ export default function CreateScreen({ navigation }) {
           </Text>
           <View className="flex-row items-center justify-between mb-1">
             <Text className="text-[#888888] text-xs">Batting Team:</Text>
-            <Text className="text-white text-xs font-bold">{firstInningsBattingTeam.name}</Text>
+            <Text className="text-white text-xs font-bold">{firstInningsBattingTeam?.name || 'Team A'}</Text>
           </View>
           <View className="flex-row items-center justify-between">
             <Text className="text-[#888888] text-xs">Bowling Team:</Text>
-            <Text className="text-white text-xs font-bold">{firstInningsBowlingTeam.name}</Text>
+            <Text className="text-white text-xs font-bold">{firstInningsBowlingTeam?.name || 'Team B'}</Text>
           </View>
         </View>
       </ScrollView>
@@ -1255,8 +1356,8 @@ export default function CreateScreen({ navigation }) {
           <View className="bg-[#121212] border border-[#222222] rounded-xl p-4 mb-5">
             <View className="flex-row justify-between items-center mb-4 border-b border-[#222222] pb-3">
               <View className="flex-row items-center">
-                <Image source={{ uri: teamA.logo }} className="w-7 h-7 rounded-full mr-2.5" />
-                <Text className="text-white text-[15px] font-bold">{teamA.name}</Text>
+                <Image source={{ uri: teamA?.logo }} className="w-7 h-7 rounded-full mr-2.5" />
+                <Text className="text-white text-[15px] font-bold">{teamA?.name || 'Team A'}</Text>
               </View>
               <View className="flex-row items-center">
                 <Text
@@ -1325,8 +1426,8 @@ export default function CreateScreen({ navigation }) {
           <View className="bg-[#121212] border border-[#222222] rounded-xl p-4 mb-4">
             <View className="flex-row justify-between items-center mb-4 border-b border-[#222222] pb-3">
               <View className="flex-row items-center">
-                <Image source={{ uri: teamB.logo }} className="w-7 h-7 rounded-full mr-2.5" />
-                <Text className="text-white text-[15px] font-bold">{teamB.name}</Text>
+                <Image source={{ uri: teamB?.logo }} className="w-7 h-7 rounded-full mr-2.5" />
+                <Text className="text-white text-[15px] font-bold">{teamB?.name || 'Team B'}</Text>
               </View>
               <View className="flex-row items-center">
                 <Text
@@ -1627,13 +1728,13 @@ export default function CreateScreen({ navigation }) {
 
           <View className="flex-row justify-between items-center bg-[#121212] rounded-2xl border border-[#222222] mb-6 px-8 py-6 w-full">
             <View className="items-center flex-1">
-              <Image source={{ uri: teamA.logo }} className="w-12 h-12 rounded-full mb-2" />
-              <Text className="text-white text-xs font-bold text-center">{teamA.name}</Text>
+              <Image source={{ uri: teamA?.logo }} className="w-12 h-12 rounded-full mb-2" />
+              <Text className="text-white text-xs font-bold text-center">{teamA?.name || 'Team A'}</Text>
             </View>
             <Text className="text-[#888888] text-xs font-bold mx-6">VS</Text>
             <View className="items-center flex-1">
-              <Image source={{ uri: teamB.logo }} className="w-12 h-12 rounded-full mb-2" />
-              <Text className="text-white text-xs font-bold text-center">{teamB.name}</Text>
+              <Image source={{ uri: teamB?.logo }} className="w-12 h-12 rounded-full mb-2" />
+              <Text className="text-white text-xs font-bold text-center">{teamB?.name || 'Team B'}</Text>
             </View>
           </View>
 
@@ -1659,12 +1760,12 @@ export default function CreateScreen({ navigation }) {
             <View className="flex-row justify-between py-2 border-b border-[#222222]">
               <Text className="text-[#888888] text-[13px]">Toss</Text>
               <Text className="text-white text-[13px] font-bold">
-                {winnerTeam.name} elected to {tossDecision}
+                {winnerTeam?.name || 'Winner'} elected to {tossDecision}
               </Text>
             </View>
             <View className="flex-row justify-between py-2 border-b border-[#222222]">
               <Text className="text-[#888888] text-[13px]">Innings 1 Batting</Text>
-              <Text className="text-[#23c55e] text-[13px] font-bold">{firstInningsBattingTeam.name}</Text>
+              <Text className="text-[#23c55e] text-[13px] font-bold">{firstInningsBattingTeam?.name || 'Team A'}</Text>
             </View>
             <View className="flex-row justify-between py-2 border-b border-[#222222]">
               <Text className="text-[#888888] text-[13px]">Batters</Text>
@@ -1717,15 +1818,15 @@ export default function CreateScreen({ navigation }) {
             <View className="flex-row items-center justify-between mb-4">
               <View className="flex-row items-center">
                 <Image
-                  source={{ uri: firstInningsBattingTeam.logo }}
+                  source={{ uri: firstInningsBattingTeam?.logo }}
                   className="w-10 h-10 rounded-full mr-3"
                 />
                 <View>
                   <Text className="text-white text-base font-bold">
-                    {firstInningsBattingTeam.name}
+                    {firstInningsBattingTeam?.name || 'Batting Team'}
                   </Text>
                   <Text className="text-[#888888] text-xs">
-                    Toss: {winnerTeam.name} ({tossDecision})
+                    Toss: {winnerTeam?.name || 'Winner'} ({tossDecision})
                   </Text>
                 </View>
               </View>
@@ -2364,8 +2465,8 @@ export default function CreateScreen({ navigation }) {
             </TouchableOpacity>
           </View>
 
-          {/* UID Input */}
-          <Text className="text-white text-xs font-bold mb-1">Player UID</Text>
+          {/* UID or Username Input */}
+          <Text className="text-white text-xs font-bold mb-1">Player UID or Username</Text>
           <View className="flex-row items-center bg-[#1a1a1a] border border-[#333] rounded-xl px-3 py-1 mb-3">
             <Feather name="search" size={16} color="#888" style={{ marginRight: 8 }} />
             <TextInput
@@ -2375,9 +2476,9 @@ export default function CreateScreen({ navigation }) {
                 setSearchPlayerError('');
                 setSearchedPlayer(null);
               }}
-              placeholder="e.g. SP-7K4M-92QX"
+              placeholder="e.g. SP-7K4M-92QX or @username"
               placeholderTextColor="#666"
-              autoCapitalize="characters"
+              autoCapitalize="none"
               autoCorrect={false}
               className="flex-1 text-white text-sm py-2 font-mono"
             />
@@ -2453,15 +2554,26 @@ export default function CreateScreen({ navigation }) {
                 </View>
               </View>
 
-              <TouchableOpacity
-                onPress={handleAddPlayerToSquad}
-                disabled={isInvitingPlayer}
-                className="bg-[#23c55e] py-2.5 rounded-xl items-center"
-              >
-                <Text className="text-black text-sm font-bold">
-                  {isInvitingPlayer ? 'Adding...' : 'Add Player to Squad'}
-                </Text>
-              </TouchableOpacity>
+              <View className="flex-row gap-2">
+                <TouchableOpacity
+                  onPress={() => handleAddPlayerToSquad(true)}
+                  disabled={isInvitingPlayer}
+                  className="flex-1 bg-[#1e2e1e] border border-[#23c55e] py-2.5 rounded-xl items-center"
+                >
+                  <Text className="text-[#23c55e] text-xs font-bold">
+                    {isInvitingPlayer ? 'Sending...' : 'Send Invite'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => handleAddPlayerToSquad(false)}
+                  disabled={isInvitingPlayer}
+                  className="flex-1 bg-[#23c55e] py-2.5 rounded-xl items-center"
+                >
+                  <Text className="text-black text-xs font-bold">
+                    {isInvitingPlayer ? 'Adding...' : 'Add Directly'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
 

@@ -18,7 +18,6 @@ import { useMatches, subscribeToMatch } from '../../state/context/MatchContext';
 import { SQUAD_A, SQUAD_B } from '../../state/mocks/cricketSquads';
 import { isMatchFollowed, toggleFollowMatch } from '../../services/followService';
 import { useAuthStore } from '../../state/stores/authStore';
-import { CURRENT_MOCK_USER } from '../../state/mocks/mockPlayers';
 import { tournamentService } from '../../services/tournamentService';
 
 // Strike rate calculation helper
@@ -58,8 +57,8 @@ export default function LiveScoringScreen({ navigation: navProp, route: routePro
 
   // Retrieve current active user profile
   const accountData = useAuthStore?.((state) => state.accountData) || null;
-  const currentUserId = accountData?.id || accountData?.userId || CURRENT_MOCK_USER?.playerId || 'usr_arjun123';
-  const currentUserPlayerUid = accountData?.playerUid || CURRENT_MOCK_USER?.playerUid || 'SP-7K4M-92QX';
+  const currentUserId = accountData?.id || accountData?.userId || null;
+  const currentUserPlayerUid = accountData?.playerUid || null;
 
   // Authorization Evaluation:
   // 1. Match creator / owner:

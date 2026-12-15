@@ -22,9 +22,11 @@ import { calculateMatchSituation, isMatchScoringInactive } from '../../engine/ma
 import LiveMatchesMap from '../../shared/components/LiveMatchesMap';
 import { DEFAULT_TEAMS } from '../../state/repositories/teamRepository';
 import { DEFAULT_USERS } from '../../state/repositories/userRepository';
+import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
 
 export default function MatchesScreen() {
   const navigation = useNavigation();
+  const pendingInvitesCount = usePendingInvitesCount();
   const { matches = [] } = useMatches() || {};
   const [activeTab, setActiveTab] = useState('LIVE');
   const tabs = ['LIVE', 'UPCOMING', 'FOLLOWING', 'COMPLETED', 'MY MATCHES'];
@@ -1329,15 +1331,19 @@ export default function MatchesScreen() {
         <View className="flex-row items-center">
           <TouchableOpacity className="relative ml-5" onPress={() => navigation.navigate('Notifications')}>
             <Feather name="bell" size={22} color="#ffffff" />
-            <View className="absolute -top-1 -right-[6px] rounded-full w-4 h-4 justify-center items-center bg-[#23c55e]">
-              <Text className="text-black text-[9px] font-bold">3</Text>
-            </View>
+            {pendingInvitesCount > 0 && (
+              <View className="absolute -top-1 -right-[6px] rounded-full min-w-[16px] h-4 px-1 justify-center items-center bg-[#23c55e]">
+                <Text className="text-black text-[9px] font-bold">{pendingInvitesCount}</Text>
+              </View>
+            )}
           </TouchableOpacity>
-          <TouchableOpacity className="relative ml-5" onPress={() => navigation.navigate('Messages')}>
-            <Feather name="message-square" size={22} color="#ffffff" />
-            <View className="absolute -top-1 -right-[6px] rounded-full w-4 h-4 justify-center items-center bg-[#23c55e]">
-              <Text className="text-black text-[9px] font-bold">2</Text>
-            </View>
+          {/* Messages disabled for MVP (Phase 2) */}
+          <TouchableOpacity
+            disabled
+            accessibilityState={{ disabled: true }}
+            className="relative ml-5 opacity-40"
+          >
+            <Feather name="message-square" size={22} color="#888888" />
           </TouchableOpacity>
         </View>
       </View>

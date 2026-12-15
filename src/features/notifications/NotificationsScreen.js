@@ -1,106 +1,162 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { Feather } from '@expo/vector-icons';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useAuthStore } from '../../state/stores/authStore';
+import { teamService } from '../../services/teamService';
 
-// --- MOCK NOTIFICATIONS ---
-const MOCK_NOTIFICATIONS = [
-  {
-    id: '1', type: 'TEAM_INVITE', unread: true, time: '10m',
-    avatar: 'https://ui-avatars.com/api/?name=TC&background=1e3a29&color=fff',
-    title: 'Team Invitation',
-    message: 'Captain Arjun invited you to join Thunder CC as an All-Rounder.',
-    hasActions: true
-  },
-  {
-    id: '2', type: 'MATCH_ALERT', unread: true, time: '1h',
-    icon: 'whistle', iconColor: '#f39c12',
-    title: 'Match Starting',
-    message: 'Toss update: Thunder CC won the toss and elected to bat first against Warriors XI.',
-  },
-  {
-    id: '3', type: 'LIKE', unread: false, time: '3h',
-    avatar: 'https://randomuser.me/api/portraits/men/44.jpg',
-    title: 'Rahul Kumar',
-    message: 'liked your match highlights video.',
-    postImage: 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80'
-  },
-  {
-    id: '4', type: 'FOLLOW', unread: false, time: '1d',
-    avatar: 'https://images.unsplash.com/photo-1579952363873-27f3bade9f55?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80',
-    title: 'Sneha Iyer',
-    message: 'started following you.',
-    isFollowing: false
-  },
-  {
-    id: '5', type: 'TOURNAMENT', unread: false, time: '2d',
-    icon: 'trophy', iconColor: '#3498db',
-    title: 'Tournament Update',
-    message: 'Kurukshetra Tournament fixtures for the Quarter Finals have been released.',
-  },
-];
+function formatRelativeTime(isoDate) {
+  if (!isoDate) return 'Just now';
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const mins = Math.max(0, Math.floor(diffMs / 60000));
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
 
 export default function NotificationsScreen() {
   const navigation = useNavigation();
+  const userId = useAuthStore((state) => state.accountData?.id || null);
+
   const [filter, setFilter] = useState('All');
+  const [invites, setInvites] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [respondingTeamId, setRespondingTeamId] = useState(null);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const renderNotification = (item) => {
+  const loadNotifications = useCallback(async (isRefresh = false) => {
+    if (!userId) {
+      setInvites([]);
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
+
+    if (isRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setErrorMessage('');
+
+    try {
+      const pending = await teamService.getPendingInvites(userId);
+      setInvites(Array.isArray(pending) ? pending : []);
+    } catch (err) {
+      console.error('Failed to load notifications:', err);
+      setErrorMessage('Unable to load notifications right now.');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [userId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadNotifications(false);
+    }, [loadNotifications])
+  );
+
+  const handleRespondInvite = async (invite, status) => {
+    if (!userId || respondingTeamId) return;
+    setRespondingTeamId(invite.teamId);
+
+    try {
+      const result = await teamService.respondToInvite(invite.teamId, userId, status);
+      if (!result?.success) {
+        Alert.alert('Error', result?.error || 'Could not update invitation.');
+        return;
+      }
+
+      setInvites((prev) => prev.filter((item) => item.id !== invite.id));
+      Alert.alert(
+        status === 'accepted' ? 'Joined Team' : 'Invitation Declined',
+        status === 'accepted'
+          ? `You are now a member of ${invite.teamName}.`
+          : `You declined the invitation from ${invite.teamName}.`
+      );
+    } catch (err) {
+      console.error('Failed to respond to team invite:', err);
+      Alert.alert('Error', 'Unable to respond to invitation.');
+    } finally {
+      setRespondingTeamId(null);
+    }
+  };
+
+  const visibleInvites = filter === 'Matches' ? [] : invites;
+
+  const renderInviteCard = (invite) => {
+    const isBusy = respondingTeamId === invite.teamId;
+
     return (
-      <TouchableOpacity 
-        key={item.id} 
-        className={`flex-row p-4 border-b border-[#222222] ${item.unread ? 'bg-[#0d1f13]' : ''}`}
+      <View
+        key={invite.id}
+        className="flex-row p-4 border-b border-[#222222] bg-[#0d1f13]"
       >
-        
-        {/* Left Side: Avatar or Icon */}
-        <View className="mr-3 relative">
-          {item.avatar ? (
-            <Image source={{ uri: item.avatar }} className="w-12 h-12 rounded-full" />
-          ) : (
-            <View 
-              className="w-12 h-12 rounded-full items-center justify-center" 
-              style={{ backgroundColor: `${item.iconColor}20` }}
-            >
-              <MaterialCommunityIcons name={item.icon} size={20} color={item.iconColor} />
-            </View>
-          )}
-          {item.type === 'LIKE' && (
-            <View className="absolute -bottom-1 -right-1 bg-[#e74c3c] w-5 h-5 rounded-full items-center justify-center border-2 border-[#0a0a0a]">
-              <Feather name="heart" size={10} color="#fff" />
-            </View>
-          )}
-        </View>
+        <Image
+          source={{ uri: invite.teamLogo }}
+          className="w-12 h-12 rounded-full mr-3 bg-[#1a1a1a]"
+        />
 
-        {/* Center: Content */}
         <View className="flex-1 justify-center">
-          <Text className="text-sm font-bold text-white leading-5">
-            {item.title} <Text className="font-normal text-[#cccccc]">{item.message}</Text>
+          <View className="flex-row items-center justify-between mb-1">
+            <Text className="text-sm font-bold text-white flex-1 mr-2">
+              Team Invitation
+            </Text>
+            <Text className="text-[11px] text-[#888888]">
+              {formatRelativeTime(invite.createdAt)}
+            </Text>
+          </View>
+
+          <Text className="text-xs text-[#cccccc] leading-5">
+            <Text className="font-semibold text-white">{invite.invitedByName}</Text>
+            {' invited you to join '}
+            <Text className="font-semibold text-[#23c55e]">{invite.teamName}</Text>
+            {invite.role ? ` as ${invite.role}` : ''}.
           </Text>
-          <Text className="text-xs text-[#888888] mt-1">{item.time} ago</Text>
 
-          {/* Conditional Actions based on type */}
-          {item.type === 'TEAM_INVITE' && item.hasActions && (
-            <View className="flex-row mt-3 gap-2">
-              <TouchableOpacity className="bg-[#23c55e] py-2 px-4 rounded-lg flex-1 items-center">
+          {invite.teamLocation ? (
+            <Text className="text-[11px] text-[#888888] mt-1">
+              {invite.teamLocation}
+            </Text>
+          ) : null}
+
+          <View className="flex-row mt-3 gap-2">
+            <TouchableOpacity
+              disabled={isBusy}
+              onPress={() => handleRespondInvite(invite, 'accepted')}
+              className="bg-[#23c55e] py-2 px-4 rounded-lg flex-1 items-center"
+            >
+              {isBusy ? (
+                <ActivityIndicator size="small" color="#000" />
+              ) : (
                 <Text className="text-black font-bold text-xs">Accept</Text>
-              </TouchableOpacity>
-              <TouchableOpacity className="border border-[#222222] py-2 px-4 rounded-lg flex-1 items-center">
-                <Text className="text-[#888888] font-bold text-xs">Decline</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              disabled={isBusy}
+              onPress={() => handleRespondInvite(invite, 'rejected')}
+              className="border border-[#333333] bg-[#161616] py-2 px-4 rounded-lg flex-1 items-center"
+            >
+              <Text className="text-[#cccccc] font-bold text-xs">Decline</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-
-        {/* Right Side: Post Image or Follow Button */}
-        {item.postImage && (
-          <Image source={{ uri: item.postImage }} className="w-12 h-12 rounded-lg ml-3" />
-        )}
-        {item.type === 'FOLLOW' && (
-          <TouchableOpacity className="bg-[#1a1a1a] border border-[#222222] px-4 h-8 rounded-full justify-center self-center ml-3">
-            <Text className="text-white text-xs font-semibold">Follow</Text>
-          </TouchableOpacity>
-        )}
-      </TouchableOpacity>
+      </View>
     );
   };
 
@@ -114,26 +170,68 @@ export default function NotificationsScreen() {
           </TouchableOpacity>
           <Text className="text-2xl font-bold text-white">Notifications</Text>
         </View>
-        <TouchableOpacity>
-          <Text className="text-[#23c55e] text-[13px] font-semibold">Mark all read</Text>
+        <TouchableOpacity onPress={() => loadNotifications(true)}>
+          <Text className="text-[#23c55e] text-[13px] font-semibold">Refresh</Text>
         </TouchableOpacity>
       </View>
 
       {/* Filter Tabs */}
-      <View className="flex-row px-4 mb-4 border-b border-[#222222]">
-        {['All', 'Mentions', 'Matches', 'Teams'].map((f) => (
-          <TouchableOpacity 
-            key={f} 
+      <View className="flex-row px-4 mb-2 border-b border-[#222222]">
+        {['All', 'Teams', 'Matches'].map((f) => (
+          <TouchableOpacity
+            key={f}
             className={`py-[10px] mr-6 ${filter === f ? 'border-b-2 border-[#23c55e]' : ''}`}
             onPress={() => setFilter(f)}
           >
-            <Text className={`text-sm font-semibold ${filter === f ? 'text-[#23c55e]' : 'text-[#888888]'}`}>{f}</Text>
+            <Text className={`text-sm font-semibold ${filter === f ? 'text-[#23c55e]' : 'text-[#888888]'}`}>
+              {f}
+              {f === 'Teams' && invites.length > 0 ? ` (${invites.length})` : ''}
+            </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      <ScrollView contentContainerClassName="pb-10">
-        {MOCK_NOTIFICATIONS.map(renderNotification)}
+      <ScrollView
+        contentContainerClassName="flex-grow pb-10"
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => loadNotifications(true)}
+            tintColor="#23c55e"
+          />
+        }
+      >
+        {isLoading ? (
+          <View className="flex-1 justify-center items-center py-20">
+            <ActivityIndicator size="large" color="#23c55e" />
+            <Text className="text-[#888888] text-xs mt-3">Loading notifications...</Text>
+          </View>
+        ) : errorMessage ? (
+          <View className="flex-1 justify-center items-center px-6 py-20">
+            <Feather name="alert-circle" size={32} color="#ef4444" />
+            <Text className="text-white text-sm font-semibold mt-3">{errorMessage}</Text>
+            <TouchableOpacity
+              onPress={() => loadNotifications(false)}
+              className="mt-4 bg-[#1a1a1a] border border-[#333] px-4 py-2 rounded-lg"
+            >
+              <Text className="text-[#23c55e] text-xs font-bold">Try Again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : visibleInvites.length > 0 ? (
+          visibleInvites.map(renderInviteCard)
+        ) : (
+          <View className="flex-1 justify-center items-center px-8 py-24">
+            <View className="w-14 h-14 rounded-full bg-[#161616] border border-[#262626] items-center justify-center mb-4">
+              <Feather name="bell-off" size={24} color="#888888" />
+            </View>
+            <Text className="text-white text-base font-bold mb-1">No Notifications</Text>
+            <Text className="text-[#888888] text-xs text-center leading-5">
+              {filter === 'Matches'
+                ? 'Match updates will appear here once live match notifications are connected.'
+                : 'You have no pending team invitations right now.'}
+            </Text>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
