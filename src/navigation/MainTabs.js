@@ -2,19 +2,21 @@ import React from 'react';
 import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
-import { useTheme } from '../theme/ThemeContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '../shared/theme/ThemeContext';
 
 // Import ALL our real Screens!
-import HomeScreen from '../main/HomeScreen';
-import MatchesScreen from '../main/MatchesScreen';
-import DiscoverScreen from '../main/DiscoverScreen';
-import ProfileScreen from '../main/ProfileScreen';
-import CreateScreen from '../main/CreateScreen'; // <-- IMPORTED THE REAL CREATE SCREEN
+import HomeScreen from '../features/home/HomeScreen';
+import MatchesScreen from '../features/matches/MatchesScreen';
+import DiscoverScreen from '../features/discover/DiscoverScreen';
+import ProfileScreen from '../features/profile/ProfileScreen';
+import CreateScreen from '../features/create/CreateScreen'; // <-- IMPORTED THE REAL CREATE SCREEN
 
 const Tab = createBottomTabNavigator();
 
 export default function MainTabs() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <Tab.Navigator
@@ -26,8 +28,8 @@ export default function MainTabs() {
           backgroundColor: '#121212', 
           borderTopWidth: 1,
           borderTopColor: '#222',
-          height: 65,
-          paddingBottom: 8,
+          height: 65 + insets.bottom,
+          paddingBottom: 8 + insets.bottom,
           paddingTop: 8,
           elevation: 0,
         },
@@ -47,15 +49,10 @@ export default function MainTabs() {
           // Special Custom Button for 'Create' (The central +)
           if (route.name === 'Create') {
             return (
-              <View style={{
-                width: 48,
-                height: 48,
-                backgroundColor: theme.primary || '#2ecc71',
-                borderRadius: 24,
-                justifyContent: 'center',
-                alignItems: 'center',
-                marginBottom: 4, 
-              }}>
+              <View 
+                className="w-12 h-12 rounded-full justify-center items-center mb-1"
+                style={{ backgroundColor: theme.primary || '#2ecc71' }}
+              >
                 <Feather name="plus" size={24} color="#000" />
               </View>
             );

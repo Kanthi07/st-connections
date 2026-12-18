@@ -33,10 +33,18 @@
           "imageWidth": 76
         }
       ],
-      "expo-image"
+      "expo-image",
+      "expo-web-browser",
+      "expo-font",
+      "expo-status-bar"
     ],
     "experiments": {
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "dcd0a67f-e363-4b29-9eba-716787fa98f8"
+      }
     }
   }
 }
