@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, ScrollView, TextInput, TouchableOpacity, Image, Dimensions, Keyboard } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
+import { useMatches } from '../../state/context/MatchContext';
 
 const { width } = Dimensions.get('window');
 
@@ -40,26 +41,56 @@ const SEARCH_RESULTS = {
     { id: 'tm2', name: 'Rahul Strikers', location: 'Delhi, India', logo: 'https://ui-avatars.com/api/?name=RS&background=b9770e&color=fff' },
     { id: 'tm3', name: 'Rahul XI', location: 'Mumbai, Maharashtra', logo: 'https://ui-avatars.com/api/?name=RX&background=c0392b&color=fff' },
   ],
-  matches: [
-    { 
-      id: 'm1', league: 'Kurukshetra Premier League', venue: 'Tau Devi Lal Stadium, Panchkula',
-      teamA: 'Falcons CC', logoA: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff', scoreA: '186/7', oversA: '32.3 Overs',
-      teamB: 'Warriors XI', logoB: 'https://ui-avatars.com/api/?name=WX&background=8e44ad&color=fff', scoreB: '152/4', oversB: '30.1 Overs' 
-    }
-  ],
   tournaments: [
     { id: 'tr1', name: 'Kurukshetra Premier League', season: 'Season 7 • T20', dates: 'May 10 - Jun 10, 2025', location: 'Panchkula, Haryana', logo: 'https://ui-avatars.com/api/?name=KPL&background=1a1a1a&color=23c55e' }
   ]
 };
 
+const getTeamBadgeUri = (name, bg = '1e3a29', fallback = 'TM') => {
+  const initials = (name || fallback)
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(initials || fallback)}&background=${bg}&color=fff`;
+};
+
 export default function DiscoverScreen() {
   const navigation = useNavigation();
   const pendingInvitesCount = usePendingInvitesCount();
+  const { matches = [] } = useMatches() || {};
   
   // Toggles between the Discover Dashboard and Search Results View
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSearchTab, setActiveSearchTab] = useState('All');
+
+  const searchedMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (matches || [])
+      .filter((m) => {
+        if (!m) return false;
+        if (!q) return true;
+        const fields = [m.teamA, m.teamB, m.venue, m.format, m.type, m.league].filter(Boolean);
+        return fields.some((f) => String(f).toLowerCase().includes(q));
+      })
+      .map((m) => ({
+        id: m.id,
+        league: m.league || `${m.format || 'T20'} • ${(m.dbStatus || m.status || m.type || 'MATCH').toUpperCase()}`,
+        venue: m.venue || 'Local Ground',
+        teamA: m.teamA || 'Team A',
+        logoA: m.teamAObj?.logo || getTeamBadgeUri(m.teamA, '1e3a29', 'TA'),
+        scoreA: m.scoreA || '0/0',
+        oversA: m.oversA || '0.0 Ov',
+        teamB: m.teamB || 'Team B',
+        logoB: m.teamBObj?.logo || getTeamBadgeUri(m.teamB, '8e44ad', 'TB'),
+        scoreB: m.scoreB || '-/-',
+        oversB: m.oversB || 'Yet to bat',
+        matchData: m,
+      }));
+  }, [matches, searchQuery]);
 
   // ==========================================
   // VIEW 1: MAIN DISCOVER DASHBOARD
@@ -266,32 +297,50 @@ export default function DiscoverScreen() {
           <View className="px-4 mt-4">
             <View className="flex-row justify-between items-center px-4 mb-4 mt-2">
               <Text className="text-base font-bold text-white">Matches</Text>
-              {activeSearchTab === 'All' && <TouchableOpacity><Text className="text-[13px] font-bold text-[#23c55e]">See All</Text></TouchableOpacity>}
+              {activeSearchTab === 'All' && (
+                <TouchableOpacity onPress={() => navigation.navigate('Matches')}>
+                  <Text className="text-[13px] font-bold text-[#23c55e]">See All</Text>
+                </TouchableOpacity>
+              )}
             </View>
-            {SEARCH_RESULTS.matches.map((m) => (
-              <TouchableOpacity key={m.id} className="bg-[#121212] rounded-2xl border border-[#222222] p-4">
-                <Text className="text-[#888888] text-[11px] text-center mb-4">{m.league}</Text>
-                <View className="flex-row justify-between items-center mb-4">
-                  <View className="items-center flex-1">
-                    <Image source={{ uri: m.logoA }} className="w-12 h-12 rounded-full mb-2 bg-[#161616]" />
-                    <Text className="text-[#888888] text-[11px] mb-2">{m.teamA}</Text>
-                    <Text className="text-white text-xl font-bold">{m.scoreA}</Text>
-                    <Text className="text-[#888888] text-[11px] mt-1">({m.oversA})</Text>
+            {searchedMatches.length === 0 ? (
+              <View className="bg-[#121212] rounded-2xl border border-[#222222] p-5 items-center">
+                <MaterialCommunityIcons name="cricket" size={28} color="#555555" />
+                <Text className="text-white text-sm font-bold mt-2">No matches found</Text>
+                <Text className="text-[#888888] text-xs text-center mt-1">
+                  Real matches from the community will appear here.
+                </Text>
+              </View>
+            ) : (
+              searchedMatches.map((m) => (
+                <TouchableOpacity
+                  key={m.id}
+                  onPress={() => navigation.navigate('LiveScoring', { matchData: m.matchData, isSpectator: true })}
+                  className="bg-[#121212] rounded-2xl border border-[#222222] p-4 mb-3"
+                >
+                  <Text className="text-[#888888] text-[11px] text-center mb-4">{m.league}</Text>
+                  <View className="flex-row justify-between items-center mb-4">
+                    <View className="items-center flex-1">
+                      <Image source={{ uri: m.logoA }} className="w-12 h-12 rounded-full mb-2 bg-[#161616]" />
+                      <Text className="text-[#888888] text-[11px] mb-2">{m.teamA}</Text>
+                      <Text className="text-white text-xl font-bold">{m.scoreA}</Text>
+                      <Text className="text-[#888888] text-[11px] mt-1">({m.oversA})</Text>
+                    </View>
+                    <Text className="text-[#888888] text-xs font-bold w-[30px] text-center">VS</Text>
+                    <View className="items-center flex-1">
+                      <Image source={{ uri: m.logoB }} className="w-12 h-12 rounded-full mb-2 bg-[#161616]" />
+                      <Text className="text-[#888888] text-[11px] mb-2">{m.teamB}</Text>
+                      <Text className="text-white text-xl font-bold">{m.scoreB}</Text>
+                      <Text className="text-[#888888] text-[11px] mt-1">({m.oversB})</Text>
+                    </View>
                   </View>
-                  <Text className="text-[#888888] text-xs font-bold w-[30px] text-center">VS</Text>
-                  <View className="items-center flex-1">
-                    <Image source={{ uri: m.logoB }} className="w-12 h-12 rounded-full mb-2 bg-[#161616]" />
-                    <Text className="text-[#888888] text-[11px] mb-2">{m.teamB}</Text>
-                    <Text className="text-white text-xl font-bold">{m.scoreB}</Text>
-                    <Text className="text-[#888888] text-[11px] mt-1">({m.oversB})</Text>
+                  <View className="flex-row items-center border-t border-[#222222] pt-3 mt-2">
+                    <Feather name="map-pin" size={12} color="#888888" className="mr-[6px]" />
+                    <Text className="text-[#888888] text-[11px]">{m.venue}</Text>
                   </View>
-                </View>
-                <View className="flex-row items-center border-t border-[#222222] pt-3 mt-2">
-                  <Feather name="map-pin" size={12} color="#888888" className="mr-[6px]" />
-                  <Text className="text-[#888888] text-[11px]">{m.venue}</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+                </TouchableOpacity>
+              ))
+            )}
           </View>
         )}
 

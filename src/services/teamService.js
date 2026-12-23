@@ -11,12 +11,19 @@ import { isUuid } from '../api/profileApi.js';
 import {
   addMemberToTeamInDb,
   createTeamInDb,
+  createTeamInviteInDb,
   fetchMyTeams,
   fetchPendingTeamInvites,
   fetchTeamById,
   fetchTeams,
+  joinTeamWithInviteInDb,
+  listTeamInvitesInDb,
+  normalizeTeamInviteError,
+  previewTeamInviteInDb,
   removeMemberFromTeamInDb,
   respondToTeamInviteInDb,
+  revokeAllTeamInvitesInDb,
+  revokeTeamInviteInDb,
   searchTeamsInDb,
 } from '../api/teamApi.js';
 
@@ -321,6 +328,98 @@ export const teamService = {
       success: true,
       team: JSON.parse(JSON.stringify(team)),
     };
+  },
+
+  /**
+   * Generate a backend-issued Team QR / Link / Short Code invite (captain/owner only).
+   * Never creates codes on the client.
+   */
+  async createTeamInvite(teamId, options = {}) {
+    if (!isSupabaseConfigured()) {
+      return {
+        success: false,
+        error: 'Supabase must be configured to generate secure team invites.',
+      };
+    }
+    try {
+      const invite = await createTeamInviteInDb(teamId, options);
+      return { success: true, invite };
+    } catch (err) {
+      return { success: false, error: normalizeTeamInviteError(err) };
+    }
+  },
+
+  /**
+   * List non-secret invite history/status for a team (captain/owner only).
+   */
+  async listTeamInvites(teamId) {
+    if (!isSupabaseConfigured() || !isUuid(teamId)) return [];
+    try {
+      return await listTeamInvitesInDb(teamId);
+    } catch (err) {
+      console.warn('Error loading team invites:', err?.message || err);
+      return [];
+    }
+  },
+
+  /**
+   * Revoke a single active team invite immediately.
+   */
+  async revokeTeamInvite(inviteId) {
+    if (!isSupabaseConfigured()) {
+      return { success: false, error: 'Supabase is not configured.' };
+    }
+    try {
+      await revokeTeamInviteInDb(inviteId);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: normalizeTeamInviteError(err) };
+    }
+  },
+
+  /**
+   * Revoke all active invites for a team.
+   */
+  async revokeAllTeamInvites(teamId) {
+    if (!isSupabaseConfigured()) {
+      return { success: false, error: 'Supabase is not configured.' };
+    }
+    try {
+      const result = await revokeAllTeamInvitesInDb(teamId);
+      return { success: true, revokedCount: result?.revokedCount ?? 0 };
+    } catch (err) {
+      return { success: false, error: normalizeTeamInviteError(err) };
+    }
+  },
+
+  /**
+   * Preview a team before confirming join via code/link.
+   */
+  async previewTeamInvite(rawInput) {
+    if (!isSupabaseConfigured()) {
+      return { success: false, error: 'Supabase is not configured.' };
+    }
+    try {
+      const preview = await previewTeamInviteInDb(rawInput);
+      return { success: true, preview };
+    } catch (err) {
+      return { success: false, error: normalizeTeamInviteError(err) };
+    }
+  },
+
+  /**
+   * Atomically join a team using a validated invite code or URL.
+   */
+  async joinTeamWithInvite(rawInput, expectedTeamId = null) {
+    if (!isSupabaseConfigured()) {
+      return { success: false, error: 'Supabase is not configured.' };
+    }
+    try {
+      const result = await joinTeamWithInviteInDb(rawInput, expectedTeamId);
+      return { success: true, result };
+    } catch (err) {
+      return { success: false, error: normalizeTeamInviteError(err) };
+    }
   },
 
   /**

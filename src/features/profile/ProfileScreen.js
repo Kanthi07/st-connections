@@ -12,6 +12,7 @@ import { signOut as supabaseSignOut } from '../../api/authApi';
 import { getProfileById, isUuid, upsertProfile } from '../../api/profileApi';
 import { useMatches } from '../../state/context/MatchContext';
 import { calculatePlayerStats } from '../../services/playerStatsService';
+import { teamService } from '../../services/teamService';
 
 const theme = {
   bg: '#0a0a0a',
@@ -54,6 +55,7 @@ export default function ProfileScreen({ route }) {
 
   // 2. Component State
   const [profileData, setProfileData] = useState(null);
+  const [userTeams, setUserTeams] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('Overview');
   const TABS = ['Overview', 'Stats', 'Matches', 'Posts'];
@@ -99,6 +101,18 @@ export default function ProfileScreen({ route }) {
           }
           setIsLoading(false);
         }
+        try {
+          const allTeams = await teamService.getTeams();
+          const joined = (allTeams || []).filter(
+            (t) =>
+              t.ownerId === targetId ||
+              t.captainId === targetId ||
+              (t.members || []).some(
+                (m) => (m.playerId === targetId || m.id === targetId) && (m.status || 'accepted') === 'accepted'
+              )
+          );
+          if (isMounted) setUserTeams(joined);
+        } catch (e) {}
       } catch (err) {
         console.error('Failed to load profile from repository:', err);
         if (isMounted) setIsLoading(false);
@@ -155,9 +169,12 @@ export default function ProfileScreen({ route }) {
   } = playerStats;
 
   const primaryTeam = activeProfile?.primaryTeam
+    || (userTeams && userTeams.length > 0 ? userTeams[0].name : '')
     || (activeProfile?.teams && activeProfile.teams.length > 0 ? activeProfile.teams[0].name : '')
     || (derivedTeams && derivedTeams.length > 0 ? derivedTeams[0].name : '');
-  const teams = (activeProfile?.teams && activeProfile.teams.length > 0)
+  const teams = (userTeams && userTeams.length > 0)
+    ? userTeams
+    : (activeProfile?.teams && activeProfile.teams.length > 0)
     ? activeProfile.teams
     : (derivedTeams && derivedTeams.length > 0 ? derivedTeams : []);
 
@@ -306,6 +323,10 @@ export default function ProfileScreen({ route }) {
               navigation.navigate('TournamentDetail', {
                 tournamentId: route.params.tournamentId,
                 initialTab: route.params.initialTab || 'TEAMS',
+              });
+            } else if (route?.params?.returnDestination === 'TeamDetail' && route?.params?.teamId) {
+              navigation.navigate('TeamDetail', {
+                teamId: route.params.teamId,
               });
             } else {
               navigation.goBack();
@@ -579,19 +600,37 @@ export default function ProfileScreen({ route }) {
             {teams && teams.length > 0 ? (
               teams.map((team, idx) => {
                 const tName = typeof team === 'string' ? team : team.name;
+                const tId = typeof team === 'string' ? null : team.id;
+                const tLogo = typeof team === 'string' ? null : team.logo;
+                const isTeamCap =
+                  typeof team !== 'string' &&
+                  (team.ownerId === profileOwnerId || team.captainId === profileOwnerId);
                 const tInitials = tName ? tName.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase() : 'TM';
                 return (
-                  <View key={idx} className="flex-row items-center mb-3">
+                  <TouchableOpacity
+                    key={tId || idx}
+                    activeOpacity={tId ? 0.75 : 1}
+                    disabled={!tId}
+                    onPress={() => {
+                      if (!tId) return;
+                      navigation.navigate('TeamDetail', {
+                        teamId: tId,
+                        initialTeam: team,
+                        returnDestination: 'Profile',
+                      });
+                    }}
+                    className="flex-row items-center mb-3"
+                  >
                     <Image 
-                      source={{ uri: `https://ui-avatars.com/api/?name=${encodeURIComponent(tInitials)}&background=1e3a29&color=fff` }} 
+                      source={{ uri: tLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(tInitials)}&background=1e3a29&color=fff` }} 
                       className="w-7 h-7 rounded-full bg-[#1a1a1a] mr-2.5" 
                     />
                     <View className="flex-1">
                       <Text className="text-white text-xs font-semibold" numberOfLines={1}>{tName}</Text>
-                      <Text className="text-[#888888] text-[10px] mt-0.5">{role}</Text>
+                      <Text className="text-[#888888] text-[10px] mt-0.5">{isTeamCap ? 'Captain' : role}</Text>
                     </View>
-                    <Text className="text-[#888888] text-[10px]">Active</Text>
-                  </View>
+                    <Feather name="chevron-right" size={14} color="#666666" />
+                  </TouchableOpacity>
                 );
               })
             ) : primaryTeam ? (

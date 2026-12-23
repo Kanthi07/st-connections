@@ -16,6 +16,7 @@ import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/nativ
 import { useAuthStore } from '../../state/stores/authStore.js';
 import { playerService } from '../../services/playerService.js';
 import { teamService } from '../../services/teamService.js';
+import JoinTeamByCodeModal from '../../shared/components/JoinTeamByCodeModal.js';
 
 export default function MyTeamsScreen() {
   const navigation = useNavigation();
@@ -28,6 +29,7 @@ export default function MyTeamsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [showJoinCodeModal, setShowJoinCodeModal] = useState(false);
 
   const handleBackToParent = useCallback(() => {
     if (route.params?.returnDestination === 'Profile') {
@@ -117,8 +119,17 @@ export default function MyTeamsScreen() {
     const initials = (team.shortName || team.name || 'TM').slice(0, 2).toUpperCase();
 
     return (
-      <View
+      <TouchableOpacity
         key={team.id}
+        activeOpacity={0.75}
+        onPress={() =>
+          navigation.navigate('TeamDetail', {
+            teamId: team.id,
+            initialTeam: team,
+            returnDestination: 'MyTeams',
+            parentReturnDestination: route.params?.returnDestination,
+          })
+        }
         className="flex-row items-center bg-[#121212] border border-[#222222] rounded-2xl p-4 mb-3"
       >
         {team.logo ? (
@@ -154,22 +165,25 @@ export default function MyTeamsScreen() {
           </View>
         </View>
 
-        <View
-          className={`px-3 py-1.5 rounded-full border ${
-            isCaptain
-              ? 'bg-[#23c55e]/15 border-[#23c55e]/50'
-              : 'bg-[#1a1a1a] border-[#2e2e2e]'
-          }`}
-        >
-          <Text
-            className={`text-[11px] font-bold ${
-              isCaptain ? 'text-[#23c55e]' : 'text-[#cccccc]'
+        <View className="flex-row items-center">
+          <View
+            className={`px-3 py-1.5 rounded-full border ${
+              isCaptain
+                ? 'bg-[#23c55e]/15 border-[#23c55e]/50'
+                : 'bg-[#1a1a1a] border-[#2e2e2e]'
             }`}
           >
-            {userRoleLabel}
-          </Text>
+            <Text
+              className={`text-[11px] font-bold ${
+                isCaptain ? 'text-[#23c55e]' : 'text-[#cccccc]'
+              }`}
+            >
+              {userRoleLabel}
+            </Text>
+          </View>
+          <Feather name="chevron-right" size={16} color="#666666" style={{ marginLeft: 8 }} />
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -201,13 +215,23 @@ export default function MyTeamsScreen() {
           </View>
         </View>
 
-        <TouchableOpacity
-          onPress={() => loadTeams(true)}
-          className="bg-[#161616] border border-[#262626] px-3 py-1.5 rounded-xl flex-row items-center"
-        >
-          <Feather name="refresh-cw" size={13} color="#23c55e" />
-          <Text className="text-[#23c55e] text-xs font-semibold ml-1.5">Refresh</Text>
-        </TouchableOpacity>
+        <View className="flex-row items-center gap-2">
+          <TouchableOpacity
+            onPress={() => setShowJoinCodeModal(true)}
+            className="bg-[#1c2920] border border-[#23c55e] px-3 py-1.5 rounded-xl flex-row items-center"
+          >
+            <MaterialCommunityIcons name="ticket-account" size={14} color="#23c55e" />
+            <Text className="text-[#23c55e] text-xs font-bold ml-1.5">Join Code</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => loadTeams(true)}
+            className="bg-[#161616] border border-[#262626] px-3 py-1.5 rounded-xl flex-row items-center"
+          >
+            <Feather name="refresh-cw" size={13} color="#23c55e" />
+            <Text className="text-[#23c55e] text-xs font-semibold ml-1.5">Refresh</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Search Bar */}
@@ -301,13 +325,19 @@ export default function MyTeamsScreen() {
                     hasSearch ? 'No matching joined teams' : 'No joined teams yet',
                     hasSearch
                       ? `No teams you joined match "${searchQuery.trim()}".`
-                      : 'Accept a team invitation in Notifications to see your joined squads here.',
+                      : 'Accept a team invitation in Notifications or tap Join Code above to join a squad.',
                     'account-group-outline'
                   )}
             </View>
           </>
         )}
       </ScrollView>
+
+      <JoinTeamByCodeModal
+        visible={showJoinCodeModal}
+        onClose={() => setShowJoinCodeModal(false)}
+        onJoined={() => loadTeams(true)}
+      />
     </SafeAreaView>
   );
 }

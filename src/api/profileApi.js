@@ -68,12 +68,31 @@ export async function getProfileById(userId) {
   return data ? mapProfileRowToAppUser(data) : null;
 }
 
+async function searchProfileByIdentifierRpc(identifier) {
+  if (!isSupabaseConfigured() || !supabase || !identifier) return { handled: false, user: null };
+  const { data, error } = await supabase.rpc('search_player_by_identifier', {
+    p_identifier: String(identifier).trim(),
+  });
+  if (error) {
+    // Allow fallback when 004_team_invite_join.sql hasn't been applied yet
+    if (error.code === 'PGRST202' || error.code === '42883' || /does not exist/i.test(error.message || '')) {
+      return { handled: false, user: null };
+    }
+    throw error;
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return { handled: true, user: row ? mapProfileRowToAppUser(row) : null };
+}
+
 /**
  * Search for a player by their public SP-XXXX-XXXX Player UID.
  */
 export async function getProfileByPlayerUid(playerUid) {
   if (!isSupabaseConfigured() || !supabase || !playerUid) return null;
   const cleanUid = String(playerUid).trim().toUpperCase().replace(/\s+/g, '');
+
+  const rpcRes = await searchProfileByIdentifierRpc(cleanUid);
+  if (rpcRes.handled) return rpcRes.user;
 
   const { data, error } = await supabase
     .from('profiles')
@@ -91,6 +110,9 @@ export async function getProfileByPlayerUid(playerUid) {
 export async function getProfileByUsername(username) {
   if (!isSupabaseConfigured() || !supabase || !username) return null;
   const cleanUsername = String(username).trim().toLowerCase().replace(/^@/, '');
+
+  const rpcRes = await searchProfileByIdentifierRpc(`@${cleanUsername}`);
+  if (rpcRes.handled) return rpcRes.user;
 
   const { data, error } = await supabase
     .from('profiles')

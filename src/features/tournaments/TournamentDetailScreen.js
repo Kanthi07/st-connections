@@ -125,10 +125,12 @@ export default function TournamentDetailScreen() {
       navigation.navigate('MainTabs', { screen: 'Profile' });
     } else if (returnDest === 'Home') {
       navigation.navigate('MainTabs', { screen: 'Home' });
+    } else if (returnDest === 'TeamDetail' && route.params?.teamId) {
+      navigation.navigate('TeamDetail', { teamId: route.params.teamId });
     } else {
       navigation.navigate('MyTournaments');
     }
-  }, [navigation, route.params?.returnDestination]);
+  }, [navigation, route.params?.returnDestination, route.params?.teamId]);
 
   // Navigate to full player profile from squad sheet
   const handleViewFullProfile = useCallback(

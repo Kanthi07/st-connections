@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,9 +14,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons, Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useMatches } from '../../state/context/MatchContext';
+import { generateClientRequestId, validateMatchCreationPayload } from '../../engine/matchLifecycle';
 import { playerService } from '../../services/playerService';
 import { teamService } from '../../services/teamService';
 import ResumeTaskCard from '../../shared/components/ResumeTaskCard';
+import TeamQrInviteModal from '../../shared/components/TeamQrInviteModal';
 import { tournamentService } from '../../services/tournamentService';
 import { getActiveRecoveryTask } from '../../shared/utils/taskRecovery';
 
@@ -83,6 +85,7 @@ export default function CreateScreen({ navigation }) {
   const [searchedPlayer, setSearchedPlayer] = useState(null);
   const [searchPlayerError, setSearchPlayerError] = useState('');
   const [isInvitingPlayer, setIsInvitingPlayer] = useState(false);
+  const [showTeamQrModal, setShowTeamQrModal] = useState(false);
 
   // Team Picker Search State (Requirement 11 & 12)
   const [teamSearchQuery, setTeamSearchQuery] = useState('');
@@ -123,6 +126,9 @@ export default function CreateScreen({ navigation }) {
   // Global Match Store
   const { addMatch, setActiveMatch, matches = [] } = useMatches() || {};
   const [activeTask, setActiveTask] = useState(null);
+  const [isSubmittingMatch, setIsSubmittingMatch] = useState(false);
+  const isSubmittingMatchRef = useRef(false);
+  const pendingMatchRequestIdRef = useRef(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -333,6 +339,7 @@ export default function CreateScreen({ navigation }) {
 
   // Team A / Team B Validation before entering match steps (Requirement 13 & 26)
   const handleValidateMatchTeams = (nextStep = 2) => {
+    pendingMatchRequestIdRef.current = null;
     if (!teamA || !teamB) {
       Alert.alert('Select Teams', 'Please select or create both Team A and Team B first.');
       return false;
@@ -613,31 +620,33 @@ export default function CreateScreen({ navigation }) {
     }
   };
 
-  // Start Match & Transition to Live Scoring
-  const handleStartMatch = () => {
+  // Create Match (Scheduled or Live) with strict validation, duplicate-tap guard, and atomic persistence
+  const handleCreateOrStartMatch = async (targetStatus = 'live') => {
+    if (isSubmittingMatchRef.current) return;
+
     if (!teamA || !teamB) {
-      Alert.alert('Select Teams', 'Please select or create both teams before starting.');
+      Alert.alert('Select Teams', 'Please select or create both teams before creating a match.');
       return;
     }
 
     const baseXI_A = getActiveMembers(teamA).filter((p) => selectedXI_A.includes(p.id));
     const baseXI_B = getActiveMembers(teamB).filter((p) => selectedXI_B.includes(p.id));
 
-    const strikerPlayer =
-      battingXIPlayers.find((p) => p.id === strikerId) || battingXIPlayers[0];
-    const nonStrikerPlayer =
-      battingXIPlayers.find((p) => p.id === nonStrikerId) || battingXIPlayers[1];
-    const openingBowler =
-      bowlingXIPlayers.find((p) => p.id === openingBowlerId) ||
-      bowlingXIPlayers[bowlingXIPlayers.length - 1];
-    const wicketkeeper =
-      bowlingXIPlayers.find((p) => p.id === wicketkeeperId) || bowlingXIPlayers[0];
+    const strikerPlayer = battingXIPlayers.find((p) => p.id === strikerId) || null;
+    const nonStrikerPlayer = battingXIPlayers.find((p) => p.id === nonStrikerId) || null;
+    const openingBowler = bowlingXIPlayers.find((p) => p.id === openingBowlerId) || null;
+    const wicketkeeper = bowlingXIPlayers.find((p) => p.id === wicketkeeperId) || null;
 
-    const creatorId = currentUser?.id || currentUser?.playerId || null;
-    const creatorUid = currentUser?.playerUid || null;
+    const resolvedUser = currentUser || (await playerService.getCurrentUser().catch(() => null));
+    const creatorId = resolvedUser?.id || resolvedUser?.playerId || null;
+    const creatorUid = resolvedUser?.playerUid || null;
+
+    if (!pendingMatchRequestIdRef.current) {
+      pendingMatchRequestIdRef.current = generateClientRequestId();
+    }
 
     const newMatchData = {
-      id: `match_${Date.now()}`,
+      clientRequestId: pendingMatchRequestIdRef.current,
       createdBy: creatorId,
       creatorId: creatorId,
       ownerId: creatorId,
@@ -660,31 +669,78 @@ export default function CreateScreen({ navigation }) {
       venue,
       date: matchDate,
       time: matchTime,
+      scheduledAt: new Date().toISOString(),
       oversPerInnings,
       tossWinner: winnerTeam?.name || teamA.name,
+      tossWinnerTeamId: winnerTeam?.id || teamA.id,
       decision: tossDecision,
       firstInningsBattingTeam: firstInningsBattingTeam?.name || teamA.name,
       firstInningsBowlingTeam: firstInningsBowlingTeam?.name || teamB.name,
+      firstInningsBattingTeamId: firstInningsBattingTeam?.id || teamA.id,
+      firstInningsBowlingTeamId: firstInningsBowlingTeam?.id || teamB.id,
       playingXI_A: baseXI_A,
       playingXI_B: baseXI_B,
-      firstInningsSetup: {
-        striker: { ...strikerPlayer, runs: 0, balls: 0, fours: 0, sixes: 0 },
-        nonStriker: { ...nonStrikerPlayer, runs: 0, balls: 0, fours: 0, sixes: 0 },
-        bowler: { ...openingBowler, overs: '0.0', maidens: 0, runsConceded: 0, wickets: 0 },
-        wicketkeeper,
-      },
-      status: 'Live',
-      isFreshMatch: true,
+      firstInningsSetup:
+        strikerPlayer && nonStrikerPlayer && openingBowler && wicketkeeper
+          ? {
+              striker: { ...strikerPlayer, runs: 0, balls: 0, fours: 0, sixes: 0 },
+              nonStriker: { ...nonStrikerPlayer, runs: 0, balls: 0, fours: 0, sixes: 0 },
+              bowler: { ...openingBowler, overs: '0.0', maidens: 0, runsConceded: 0, wickets: 0 },
+              wicketkeeper,
+            }
+          : undefined,
+      status: targetStatus === 'live' ? 'Live' : 'Scheduled',
+      dbStatus: targetStatus,
+      isFreshMatch: targetStatus === 'live',
     };
 
-    // Save into global store
-    addMatch(newMatchData);
-    setActiveMatch(newMatchData);
+    const validation = validateMatchCreationPayload(newMatchData, { requireUuidIds: false });
+    if (!validation.valid) {
+      Alert.alert('Invalid Match Details', validation.error);
+      return;
+    }
 
-    // Reset create flow and navigate to Live Scoring
-    setActiveStep(0);
-    navigation.navigate('LiveScoring', { matchData: newMatchData, isScorer: true });
+    isSubmittingMatchRef.current = true;
+    setIsSubmittingMatch(true);
+    try {
+      const savedMatch = await addMatch(newMatchData);
+      if (!savedMatch?.id) {
+        throw new Error('Match could not be saved.');
+      }
+
+      pendingMatchRequestIdRef.current = null;
+      setActiveMatch(savedMatch);
+      setActiveStep(0);
+
+      if (targetStatus === 'live') {
+        navigation.navigate('LiveScoring', { matchData: savedMatch, isScorer: true });
+      } else {
+        Alert.alert(
+          'Match Scheduled',
+          `${savedMatch.teamA} vs ${savedMatch.teamB} has been saved to Upcoming Matches.`,
+          [
+            {
+              text: 'View Upcoming',
+              onPress: () => navigation.navigate('MainTabs', { screen: 'Matches' }),
+            },
+            { text: 'OK' },
+          ]
+        );
+      }
+    } catch (err) {
+      console.error('[CreateScreen] Failed to save match:', err);
+      Alert.alert(
+        'Could Not Save Match',
+        err?.message || 'Saving the match failed. Nothing was created — please try again.'
+      );
+    } finally {
+      isSubmittingMatchRef.current = false;
+      setIsSubmittingMatch(false);
+    }
   };
+
+  const handleStartMatch = () => handleCreateOrStartMatch('live');
+  const handleScheduleMatch = () => handleCreateOrStartMatch('scheduled');
 
   // ==========================================
   // SHARED COMPONENTS
@@ -1778,8 +1834,21 @@ export default function CreateScreen({ navigation }) {
               <Text className="text-white text-[13px] font-bold">{openingBowler?.name}</Text>
             </View>
           </View>
+          <TouchableOpacity
+            disabled={isSubmittingMatch}
+            onPress={handleScheduleMatch}
+            className="w-full py-3.5 rounded-xl bg-[#121212] border border-[#2a2a2a] items-center mb-3"
+          >
+            <Text className="text-[#23c55e] text-sm font-bold">
+              {isSubmittingMatch ? 'Saving Match...' : 'Schedule Match for Later'}
+            </Text>
+          </TouchableOpacity>
         </ScrollView>
-        <PrimaryButton title="Go to Live Scoring" onPress={handleStartMatch} />
+        <PrimaryButton
+          title={isSubmittingMatch ? 'Starting Match...' : 'Go to Live Scoring'}
+          onPress={handleStartMatch}
+          disabled={isSubmittingMatch}
+        />
       </View>
     );
   };
@@ -1837,7 +1906,11 @@ export default function CreateScreen({ navigation }) {
             </View>
           </View>
         </ScrollView>
-        <PrimaryButton title="Go to Live Scoring" onPress={handleStartMatch} />
+        <PrimaryButton
+          title={isSubmittingMatch ? 'Starting Match...' : 'Go to Live Scoring'}
+          onPress={handleStartMatch}
+          disabled={isSubmittingMatch}
+        />
       </View>
     );
   };
@@ -2191,7 +2264,7 @@ export default function CreateScreen({ navigation }) {
       activeMembers[0];
 
     return (
-      <Modal visible={!!managingSquadTeam} transparent animationType="slide">
+      <Modal visible={Boolean(managingSquadTeam) && !showTeamQrModal} transparent animationType="slide">
         <View className="flex-1 bg-black/80 justify-end">
           <View className="bg-[#121212] border-t border-[#222222] rounded-t-3xl max-h-[90%] p-5">
             {/* Modal Header */}
@@ -2258,19 +2331,29 @@ export default function CreateScreen({ navigation }) {
               </Text>
             </View>
 
-            {/* + Add Player Button (Requirement 4 & 5) */}
-            <TouchableOpacity
-              onPress={() => {
-                setSearchPlayerUid('');
-                setSearchedPlayer(null);
-                setSearchPlayerError('');
-                setShowAddPlayerModal(true);
-              }}
-              className="flex-row items-center justify-center bg-[#23c55e] py-3 rounded-xl mb-4"
-            >
-              <Feather name="user-plus" size={18} color="#000" style={{ marginRight: 8 }} />
-              <Text className="text-black text-sm font-bold">+ Add Player</Text>
-            </TouchableOpacity>
+            {/* + Add Player & Team QR Invite Actions */}
+            <View className="flex-row gap-2 mb-4">
+              <TouchableOpacity
+                onPress={() => {
+                  setSearchPlayerUid('');
+                  setSearchedPlayer(null);
+                  setSearchPlayerError('');
+                  setShowAddPlayerModal(true);
+                }}
+                className="flex-1 flex-row items-center justify-center bg-[#23c55e] py-3 rounded-xl"
+              >
+                <Feather name="user-plus" size={16} color="#000" style={{ marginRight: 6 }} />
+                <Text className="text-black text-xs font-bold">+ Add Player</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setShowTeamQrModal(true)}
+                className="flex-row items-center justify-center bg-[#1c2920] border border-[#23c55e] px-3.5 py-3 rounded-xl"
+              >
+                <MaterialCommunityIcons name="qrcode" size={16} color="#23c55e" />
+                <Text className="text-[#23c55e] text-xs font-bold ml-1.5">Team QR</Text>
+              </TouchableOpacity>
+            </View>
 
             <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
               {/* Captain Section (Requirement 8) */}
@@ -2455,13 +2538,14 @@ export default function CreateScreen({ navigation }) {
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => Alert.alert('Coming Soon', 'Invite Player links will be available in an upcoming update.')}
+              onPress={() => {
+                setShowAddPlayerModal(false);
+                setShowTeamQrModal(true);
+              }}
               className="flex-1 py-1.5 rounded-lg items-center flex-row justify-center"
             >
-              <Text className="text-[#888888] text-xs font-medium mr-1">Invite</Text>
-              <View className="bg-[#333] px-1 py-0.2 rounded">
-                <Text className="text-[#aaa] text-[8px] font-bold">SOON</Text>
-              </View>
+              <MaterialCommunityIcons name="qrcode" size={13} color="#23c55e" style={{ marginRight: 4 }} />
+              <Text className="text-[#23c55e] text-xs font-bold">QR / Link</Text>
             </TouchableOpacity>
           </View>
 
@@ -2767,6 +2851,11 @@ export default function CreateScreen({ navigation }) {
       {renderTeamMembersModal()}
       {renderAddPlayerModal()}
       {renderPlayerPickerModal()}
+      <TeamQrInviteModal
+        visible={showTeamQrModal}
+        team={managingSquadTeam}
+        onClose={() => setShowTeamQrModal(false)}
+      />
     </SafeAreaView>
   );
 }

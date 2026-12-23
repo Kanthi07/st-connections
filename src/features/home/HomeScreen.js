@@ -1,16 +1,37 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, ScrollView, TextInput, TouchableOpacity, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../../state/stores/authStore';
+import { useMatches } from '../../state/context/MatchContext';
+import { isLiveMatchStatus, isUpcomingMatchStatus } from '../../engine/matchLifecycle';
 import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
 
 export default function HomeScreen() {
   const navigation = useNavigation();
   const { activeSport } = useAuthStore();
+  const { matches = [] } = useMatches() || {};
   const pendingInvitesCount = usePendingInvitesCount();
   const [activeTab, setActiveTab] = useState('FOR_YOU'); // Defaulting to FOR_YOU to match Image 2
+
+  const featuredUpcomingMatch = useMemo(() => {
+    const list = (matches || []).filter(Boolean);
+    return (
+      list.find((m) => isLiveMatchStatus(m.dbStatus || m.status)) ||
+      list.find((m) => isUpcomingMatchStatus(m.dbStatus || m.status)) ||
+      null
+    );
+  }, [matches]);
+
+  const latestCompletedMatch = useMemo(() => {
+    return (
+      (matches || []).find((m) => {
+        const s = String(m?.dbStatus || m?.status || '').toLowerCase();
+        return m && s === 'completed';
+      }) || null
+    );
+  }, [matches]);
 
   // --- MOCK DATA: GLOBAL FEED ---
   const feedPosts = [
@@ -230,59 +251,120 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            {/* --- WIDGET 2: Recent Performance --- */}
+            {/* --- WIDGET 2: Recent Match Result --- */}
             <View className="flex-row justify-between items-center mt-4 mb-2 px-1">
-              <Text className="text-[13px] font-semibold text-[#2ecc71]">Recent Performance</Text>
-              <Text className="text-xs text-[#888888]">View all</Text>
+              <Text className="text-[13px] font-semibold text-[#2ecc71]">Recent Result</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('Matches')}>
+                <Text className="text-xs text-[#888888]">View all</Text>
+              </TouchableOpacity>
             </View>
-            <View className="border border-[#222222] rounded-xl p-4 mb-2 bg-[#161616] flex-row items-center">
-              <Image source={{uri: 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?ixlib=rb-4.0.3&auto=format&fit=crop&w=200&q=80'}} className="w-[60px] h-[60px] rounded-lg mr-4" />
-              <View className="flex-1">
-                <Text className="text-base font-bold text-white">Shubman Gill</Text>
-                <Text className="text-base font-bold my-[2px] text-[#2ecc71]">112 (98)</Text>
-                <Text className="text-[13px] mt-1 text-[#888888]">vs Australia</Text>
-                <Text className="text-[11px] mt-1 text-[#888888]">ODI Series • 2d ago</Text>
-              </View>
-              <View className="items-end">
-                <Text className="text-xs font-semibold text-[#2ecc71]">Team India won</Text>
-                <Text className="text-[11px] mt-[2px] text-[#888888]">by 36 runs</Text>
-                <View className="px-2 py-1 rounded mt-2 bg-[#1e3a29]">
-                  <Text className="text-[10px] font-bold text-[#2ecc71]">Player of the Match</Text>
+            {latestCompletedMatch ? (
+              <TouchableOpacity
+                onPress={() =>
+                  navigation.navigate('LiveScoring', { matchData: latestCompletedMatch, isSpectator: true })
+                }
+                className="border border-[#222222] rounded-xl p-4 mb-2 bg-[#161616] flex-row items-center"
+              >
+                <View className="w-[52px] h-[52px] rounded-lg bg-[#1e3a29] justify-center items-center mr-4">
+                  <MaterialCommunityIcons name="trophy-outline" size={26} color="#2ecc71" />
                 </View>
+                <View className="flex-1">
+                  <Text className="text-sm font-bold text-white">
+                    {latestCompletedMatch.teamA} vs {latestCompletedMatch.teamB}
+                  </Text>
+                  <Text className="text-xs font-bold my-[2px] text-[#2ecc71]">
+                    {`${latestCompletedMatch.scoreA || '0/0'} vs ${latestCompletedMatch.scoreB || '0/0'}`}
+                  </Text>
+                  <Text className="text-[11px] mt-1 text-[#888888]">
+                    {`${latestCompletedMatch.format || 'T20'} • ${latestCompletedMatch.venue || 'Local Ground'}`}
+                  </Text>
+                </View>
+                <View className="items-end ml-2">
+                  <Text className="text-xs font-semibold text-[#2ecc71]">
+                    {latestCompletedMatch.winner || 'Completed'}
+                  </Text>
+                  {Boolean(latestCompletedMatch.margin || latestCompletedMatch.resultText) && (
+                    <Text className="text-[11px] mt-[2px] text-[#888888]" numberOfLines={1}>
+                      {latestCompletedMatch.resultText || latestCompletedMatch.margin}
+                    </Text>
+                  )}
+                </View>
+              </TouchableOpacity>
+            ) : (
+              <View className="border border-[#222222] rounded-xl p-4 mb-2 bg-[#161616] items-center">
+                <Text className="text-white text-sm font-semibold">No recent completed matches</Text>
+                <Text className="text-[#888888] text-xs mt-1 text-center">
+                  Completed match results will appear here automatically.
+                </Text>
               </View>
-            </View>
+            )}
 
-            {/* --- WIDGET 3: Upcoming Match --- */}
+            {/* --- WIDGET 3: Upcoming / Featured Match --- */}
             <View className="flex-row justify-between items-center mt-4 mb-2 px-1">
-              <Text className="text-[13px] font-semibold text-[#2ecc71]">Upcoming Match</Text>
-              <Text className="text-xs text-[#888888]">View all</Text>
+              <Text className="text-[13px] font-semibold text-[#2ecc71]">
+                {isLiveMatchStatus(featuredUpcomingMatch?.dbStatus || featuredUpcomingMatch?.status)
+                  ? 'Live Match'
+                  : 'Upcoming Match'}
+              </Text>
+              <TouchableOpacity onPress={() => navigation.navigate('Matches')}>
+                <Text className="text-xs text-[#888888]">View all</Text>
+              </TouchableOpacity>
             </View>
-            <View className="border border-[#222222] rounded-xl p-4 mb-2 bg-[#161616]">
-              <View className="items-center mb-4">
-                <Text className="text-xs text-[#888888]">ODI Series • 1st ODI</Text>
-              </View>
-              <View className="flex-row justify-between items-center">
-                <View className="items-center w-[30%]">
-                  <View className="w-10 h-10 rounded-full bg-[#3498db] justify-center items-center mb-2">
-                    <MaterialCommunityIcons name="cricket" size={24} color="#fff"/>
+            {featuredUpcomingMatch ? (
+              <TouchableOpacity
+                onPress={() =>
+                  navigation.navigate('LiveScoring', { matchData: featuredUpcomingMatch, isSpectator: true })
+                }
+                className="border border-[#222222] rounded-xl p-4 mb-2 bg-[#161616]"
+              >
+                <View className="items-center mb-4">
+                  <Text className="text-xs text-[#888888]">
+                    {`${featuredUpcomingMatch.format || 'T20'} • ${(featuredUpcomingMatch.dbStatus || featuredUpcomingMatch.status || 'SCHEDULED').toUpperCase()}`}
+                  </Text>
+                </View>
+                <View className="flex-row justify-between items-center">
+                  <View className="items-center w-[30%]">
+                    <View className="w-10 h-10 rounded-full bg-[#1e3a29] justify-center items-center mb-2">
+                      <MaterialCommunityIcons name="cricket" size={22} color="#2ecc71" />
+                    </View>
+                    <Text className="text-sm font-bold text-white text-center" numberOfLines={1}>
+                      {featuredUpcomingMatch.teamA}
+                    </Text>
                   </View>
-                  <Text className="text-sm font-bold text-white">India</Text>
-                  <Text className="text-[11px] mt-[2px] text-[#888888]">Men</Text>
-                </View>
-                <View className="items-center">
-                  <Text className="text-base font-bold mb-1 text-white">VS</Text>
-                  <Text className="text-[11px] mt-[2px] text-[#888888]">Tomorrow • 2:00 PM</Text>
-                  <Text className="text-[11px] mt-[2px] text-[#888888]">Hyderabad</Text>
-                </View>
-                <View className="items-center w-[30%]">
-                  <Text className="text-sm font-bold text-white">England</Text>
-                  <Text className="text-[11px] mt-[2px] text-[#888888]">Men</Text>
-                  <View className="w-10 h-10 rounded-full bg-[#e74c3c] justify-center items-center mb-2">
-                    <MaterialCommunityIcons name="shield-star-outline" size={24} color="#fff"/>
+                  <View className="items-center">
+                    <Text className="text-base font-bold mb-1 text-white">VS</Text>
+                    <Text className="text-[11px] mt-[2px] text-[#888888]">
+                      {`${featuredUpcomingMatch.date || 'Today'}${featuredUpcomingMatch.time ? ` • ${featuredUpcomingMatch.time}` : ''}`}
+                    </Text>
+                    <Text className="text-[11px] mt-[2px] text-[#888888]" numberOfLines={1}>
+                      {featuredUpcomingMatch.venue || 'Local Ground'}
+                    </Text>
+                  </View>
+                  <View className="items-center w-[30%]">
+                    <View className="w-10 h-10 rounded-full bg-[#b9770e] justify-center items-center mb-2">
+                      <MaterialCommunityIcons name="shield-star-outline" size={22} color="#fff" />
+                    </View>
+                    <Text className="text-sm font-bold text-white text-center" numberOfLines={1}>
+                      {featuredUpcomingMatch.teamB}
+                    </Text>
                   </View>
                 </View>
+              </TouchableOpacity>
+            ) : (
+              <View className="border border-[#222222] rounded-xl p-5 mb-2 bg-[#161616] items-center">
+                <MaterialCommunityIcons name="cricket" size={28} color="#555555" />
+                <Text className="text-sm font-bold text-white mt-2">No upcoming matches</Text>
+                <Text className="text-xs text-[#888888] mt-1 text-center mb-3">
+                  Create a real match to start live scoring and tracking stats.
+                </Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('Create')}
+                  className="bg-[#1c2920] border border-[#23c55e] px-4 py-2 rounded-lg"
+                >
+                  <Text className="text-xs font-bold text-[#23c55e]">Create Match</Text>
+                </TouchableOpacity>
               </View>
-            </View>
+            )}
 
             {/* --- WIDGET 4: Recommended Team --- */}
             <View className="flex-row justify-between items-center mt-4 mb-2 px-1">

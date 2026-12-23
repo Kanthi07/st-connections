@@ -369,3 +369,286 @@ export async function removeMemberFromTeamInDb(teamId, playerId) {
   if (error) throw error;
   return fetchTeamById(teamId);
 }
+
+// ============================================================================
+// SECURE TEAM INVITE CODES / QR LINKS (004_team_invite_join.sql)
+// ============================================================================
+
+export const WEB_PORTAL_BASE_URL = (
+  process.env.EXPO_PUBLIC_WEB_PORTAL_URL || 'https://ezkora.ezkora.workers.dev'
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+/**
+ * Build the canonical website join URL encoded inside Team QRs & Share Links.
+ */
+export function buildTeamInviteUrl(token, teamId) {
+  if (!token) return '';
+  const queryParts = [`token=${encodeURIComponent(String(token).trim())}`];
+  if (teamId && isUuid(teamId)) {
+    queryParts.push(`team=${encodeURIComponent(String(teamId).trim())}`);
+  }
+  return `${WEB_PORTAL_BASE_URL}/join?${queryParts.join('&')}`;
+}
+
+/**
+ * Parse a raw 8-char invite code, pasted join URL, or JSON payload.
+ */
+export function parseTeamInviteInput(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) {
+    return { tokenOrCode: '', expectedTeamId: null };
+  }
+
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(raw);
+      const tokenOrCode = String(
+        parsed.token || parsed.shortCode || parsed.code || parsed.invite || ''
+      ).trim();
+      const teamCandidate = parsed.teamId || parsed.team || null;
+      const expectedTeamId = teamCandidate && isUuid(String(teamCandidate)) ? String(teamCandidate) : null;
+      if (tokenOrCode) {
+        return { tokenOrCode, expectedTeamId };
+      }
+    } catch {
+      // Fall through to URL/raw parsing
+    }
+  }
+
+  if (/^https?:\/\//i.test(raw) || /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || raw.startsWith('/join')) {
+    try {
+      const url = raw.startsWith('/') ? new URL(raw, WEB_PORTAL_BASE_URL) : new URL(raw);
+      const params = url.searchParams;
+      const tokenParam =
+        params.get('token') ||
+        params.get('t') ||
+        params.get('code') ||
+        params.get('c') ||
+        params.get('invite');
+      const teamParam = params.get('team') || params.get('teamId');
+      const expectedTeamId = teamParam && isUuid(teamParam.trim()) ? teamParam.trim() : null;
+
+      if (tokenParam && tokenParam.trim()) {
+        return { tokenOrCode: tokenParam.trim(), expectedTeamId };
+      }
+
+      const parts = url.pathname.split('/').filter(Boolean);
+      const joinIdx = parts.findIndex((p) => p.toLowerCase() === 'join');
+      if (joinIdx !== -1 && parts[joinIdx + 1]) {
+        return { tokenOrCode: decodeURIComponent(parts[joinIdx + 1]).trim(), expectedTeamId };
+      }
+    } catch {
+      // Fall through to raw code
+    }
+  }
+
+  return { tokenOrCode: raw, expectedTeamId: null };
+}
+
+/**
+ * Normalize backend Postgres/Supabase RPC invite errors into user-friendly copy.
+ */
+export function normalizeTeamInviteError(err) {
+  const msg = String(err?.message || err || 'Unable to process team invite.');
+  const lower = msg.toLowerCase();
+
+  if (lower.includes('too many invalid invite attempts') || lower.includes('wait 15 minutes')) {
+    return 'Too many invalid code attempts. Please wait 15 minutes and try again.';
+  }
+  if (lower.includes('rate limit reached') || lower.includes('too many invites created')) {
+    return 'Invite generation limit reached for now. Please wait before creating another invite.';
+  }
+  if (lower.includes('active invite limit reached')) {
+    return msg;
+  }
+  if (lower.includes('expired')) {
+    return 'This invite has expired. Ask the team captain for a fresh QR code or link.';
+  }
+  if (lower.includes('revoked')) {
+    return 'This invite was revoked by the team captain and is no longer valid.';
+  }
+  if (lower.includes('already been used') || lower.includes('maximum number of uses')) {
+    return 'This invite has already reached its usage limit. Request a new one from the captain.';
+  }
+  if (lower.includes('does not belong to the requested team') || lower.includes('does not match the selected team')) {
+    return 'This invite code does not match the expected team.';
+  }
+  if (lower.includes('verify your email')) {
+    return 'Please verify your email address before creating or joining via team invites.';
+  }
+  if (lower.includes('only team owners or captains')) {
+    return 'Only team owners or captains can create or revoke team invites.';
+  }
+  if (lower.includes('invalid team invite')) {
+    return 'Invalid team invite code or link. Double-check and try again.';
+  }
+  if (lower.includes('network') || lower.includes('failed to fetch')) {
+    return 'Network error while reaching the server. Check your connection and retry.';
+  }
+  return msg;
+}
+
+/**
+ * Ask the Supabase backend to generate a cryptographically random invite (never generated on client).
+ */
+export async function createTeamInviteInDb(
+  teamId,
+  {
+    inviteType = 'qr',
+    maxUses = 15,
+    expiresInHours = 24,
+    intendedRole = 'Player',
+    includeShortCode = true,
+  } = {}
+) {
+  const client = requireSupabase();
+  if (!isUuid(teamId)) {
+    throw new Error('A valid team UUID is required to generate an invite.');
+  }
+
+  const { data, error } = await client.rpc('create_team_invite', {
+    p_team_id: teamId,
+    p_invite_type: inviteType,
+    p_max_uses: maxUses,
+    p_expires_in_hours: expiresInHours,
+    p_intended_role: intendedRole,
+    p_include_short_code: includeShortCode,
+  });
+
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+
+  const token = data?.token || '';
+  const resolvedTeamId = data?.teamId || teamId;
+  return {
+    inviteId: data?.inviteId || null,
+    teamId: resolvedTeamId,
+    token,
+    shortCode: data?.shortCode || '',
+    inviteUrl: buildTeamInviteUrl(token, resolvedTeamId),
+    inviteType: data?.inviteType || inviteType,
+    intendedRole: data?.intendedRole || intendedRole,
+    maxUses: data?.maxUses ?? maxUses,
+    expiresAt: data?.expiresAt || null,
+  };
+}
+
+/**
+ * List safe non-secret invite metadata for a team (manager-only enforced by RLS/RPC).
+ */
+export async function listTeamInvitesInDb(teamId) {
+  const client = requireSupabase();
+  if (!isUuid(teamId)) return [];
+
+  const { data, error } = await client.rpc('list_team_invites', {
+    p_team_id: teamId,
+  });
+
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+
+  return (Array.isArray(data) ? data : []).map((row) => ({
+    id: row.id,
+    teamId: row.team_id,
+    inviteType: row.invite_type,
+    intendedRole: row.intended_role,
+    maxUses: row.max_uses,
+    useCount: row.use_count,
+    status: row.status,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+    lastUsedAt: row.last_used_at,
+    createdAt: row.created_at,
+  }));
+}
+
+/**
+ * Revoke a single invite immediately.
+ */
+export async function revokeTeamInviteInDb(inviteId) {
+  const client = requireSupabase();
+  if (!isUuid(inviteId)) {
+    throw new Error('Valid invite ID is required.');
+  }
+
+  const { data, error } = await client.rpc('revoke_team_invite', {
+    p_invite_id: inviteId,
+  });
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+  return data;
+}
+
+/**
+ * Revoke all currently active invites for a team.
+ */
+export async function revokeAllTeamInvitesInDb(teamId) {
+  const client = requireSupabase();
+  if (!isUuid(teamId)) {
+    throw new Error('Valid team ID is required.');
+  }
+
+  const { data, error } = await client.rpc('revoke_all_team_invites', {
+    p_team_id: teamId,
+  });
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+  return data;
+}
+
+/**
+ * Validate a team invite code or link and fetch team preview metadata before joining.
+ */
+export async function previewTeamInviteInDb(rawInput) {
+  const client = requireSupabase();
+  const { tokenOrCode, expectedTeamId } = parseTeamInviteInput(rawInput);
+  if (!tokenOrCode) {
+    throw new Error('Please enter a valid invite code or link.');
+  }
+
+  const { data, error } = await client.rpc('get_team_invite_preview', {
+    p_token_or_code: tokenOrCode,
+    p_expected_team_id: expectedTeamId,
+  });
+
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+
+  return {
+    ...(data || {}),
+    tokenOrCode,
+    expectedTeamId,
+  };
+}
+
+/**
+ * Atomically join a team using a validated invite code or token.
+ */
+export async function joinTeamWithInviteInDb(rawInput, explicitTeamId = null) {
+  const client = requireSupabase();
+  const { tokenOrCode, expectedTeamId } = parseTeamInviteInput(rawInput);
+  if (!tokenOrCode) {
+    throw new Error('Please enter a valid invite code or link.');
+  }
+
+  const resolvedExpectedTeamId =
+    explicitTeamId && isUuid(explicitTeamId) ? explicitTeamId : expectedTeamId;
+
+  const { data, error } = await client.rpc('join_team_with_invite', {
+    p_token_or_code: tokenOrCode,
+    p_expected_team_id: resolvedExpectedTeamId,
+  });
+
+  if (error) {
+    throw new Error(normalizeTeamInviteError(error));
+  }
+
+  return data;
+}

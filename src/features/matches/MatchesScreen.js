@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image, Alert } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Image, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useMatches } from '../../state/context/MatchContext';
+import { useAuthStore } from '../../state/stores/authStore';
+import { isLiveMatchStatus, isUpcomingMatchStatus } from '../../engine/matchLifecycle';
 import {
   getUserLocation,
   resolveVenueCoordinates,
@@ -21,15 +23,53 @@ import {
 import { calculateMatchSituation, isMatchScoringInactive } from '../../engine/matchSituation';
 import LiveMatchesMap from '../../shared/components/LiveMatchesMap';
 import { DEFAULT_TEAMS } from '../../state/repositories/teamRepository';
-import { DEFAULT_USERS } from '../../state/repositories/userRepository';
 import { usePendingInvitesCount } from '../../shared/utils/usePendingInvitesCount';
+
+const buildTeamAvatar = (name, bg = '1e3a29', fallback = 'TM') => {
+  const initials = (name || fallback)
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(initials || fallback)}&background=${bg}&color=fff`;
+};
+
+const hasPlayerInXI = (xi, userId, playerUid) => {
+  if (!Array.isArray(xi) || (!userId && !playerUid)) return false;
+  return xi.some((p) => {
+    if (!p) return false;
+    const candidates = [p.id, p.userId, p.playerId, p.playerUid, p.uid].filter(Boolean);
+    return (userId && candidates.includes(userId)) || (playerUid && candidates.includes(playerUid));
+  });
+};
 
 export default function MatchesScreen() {
   const navigation = useNavigation();
   const pendingInvitesCount = usePendingInvitesCount();
-  const { matches = [] } = useMatches() || {};
+  const accountData = useAuthStore((state) => state.accountData);
+  const currentUserId = accountData?.id || accountData?.userId || null;
+  const currentUserPlayerUid = accountData?.playerUid || null;
+  const { matches = [], refreshMatches, transitionMatchStatus, setActiveMatch } = useMatches() || {};
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('LIVE');
   const tabs = ['LIVE', 'UPCOMING', 'FOLLOWING', 'COMPLETED', 'MY MATCHES'];
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshMatches?.();
+    }, [refreshMatches])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await refreshMatches?.();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [refreshMatches]);
 
   // Discovery Filter State
   const [selectedRadius, setSelectedRadius] = useState(10); // 1, 5, 10, 25, 50 km (default: 10 km)
@@ -67,72 +107,10 @@ export default function MatchesScreen() {
   // REAL & CONTEXT MATCH DATA
   // ==========================================
 
-  // Base live fixtures grounded in real local teams and venues
-  const baseLiveFixtures = useMemo(
-    () => [
-      {
-        id: 'l1',
-        league: 'KURUKSHETRA LEAGUE • T20',
-        teamA: 'Warriors XI',
-        teamB: 'Falcons CC',
-        logoA: 'https://ui-avatars.com/api/?name=WX&background=b9770e&color=fff',
-        logoB: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff',
-        scoreA: '142/5',
-        oversA: '17.2 Ov',
-        scoreB: '81/4',
-        oversB: '10.3 Ov',
-        currentInnings: 2,
-        firstInningsRuns: 142,
-        secondInningsRuns: 81,
-        target: 143,
-        totalOvers: 20,
-        status: 'Falcons CC need 62 runs from 57 balls',
-        venue: 'Sunrise Cricket Ground, Gachibowli',
-        lastScoredAt: Date.now() - 3 * 60 * 1000, // 3 mins ago
-      },
-      {
-        id: 'l2',
-        league: 'HYDERABAD PREMIER LEAGUE • T20',
-        teamA: 'Titans CC',
-        teamB: 'Challengers',
-        logoA: 'https://ui-avatars.com/api/?name=TC&background=4a235a&color=fff',
-        logoB: 'https://ui-avatars.com/api/?name=CH&background=c0392b&color=fff',
-        scoreA: '118/3',
-        oversA: '14.0 Ov',
-        scoreB: '-/-',
-        oversB: 'Yet to bat',
-        currentInnings: 1,
-        totalOvers: 20,
-        status: 'Titans CC elected to bat',
-        venue: 'Gymkhana Ground, Secunderabad',
-        lastScoredAt: Date.now() - 5 * 60 * 1000,
-      },
-      {
-        id: 'l3',
-        league: 'CITY PREMIER LEAGUE • T20',
-        teamA: 'Tigers XI',
-        teamB: 'Kings CC',
-        logoA: 'https://ui-avatars.com/api/?name=TX&background=e67e22&color=fff',
-        logoB: 'https://ui-avatars.com/api/?name=KC&background=c0392b&color=fff',
-        scoreA: '98/2',
-        oversA: '11.4 Ov',
-        scoreB: '-/-',
-        oversB: 'Yet to bat',
-        currentInnings: 1,
-        totalOvers: 20,
-        status: 'Tigers XI elected to bat',
-        venue: 'Greenfield Stadium, Bengaluru',
-        lastScoredAt: Date.now() - 8 * 60 * 1000,
-      },
-    ],
-    []
-  );
-
   // Live matches enriched with real distance and match situation
   const allEnrichedLiveMatches = useMemo(() => {
-    // 1. Live matches created by user in MatchContext
     const contextLive = (matches || [])
-      .filter((m) => m && m.status === 'Live')
+      .filter((m) => m && isLiveMatchStatus(m.dbStatus || m.status))
       .map((m) => {
         const coords = resolveVenueCoordinates(m.venue || 'Rajiv Cricket Ground, Hyderabad');
         const dist = calculateHaversineDistance(userLocation.lat, userLocation.lon, coords.lat, coords.lon);
@@ -141,11 +119,11 @@ export default function MatchesScreen() {
 
         return {
           id: m.id,
-          league: `${m.format || 'T20'} • ${m.type || 'PRACTICE'}`,
+          league: `${m.format || 'T20'} • ${m.type || 'MATCH'}`,
           teamA: m.teamA || 'Team A',
           teamB: m.teamB || 'Team B',
-          logoA: m.teamAObj?.logo || 'https://ui-avatars.com/api/?name=TA&background=1e3a29&color=fff',
-          logoB: m.teamBObj?.logo || 'https://ui-avatars.com/api/?name=TB&background=b9770e&color=fff',
+          logoA: m.teamAObj?.logo || buildTeamAvatar(m.teamA, '1e3a29', 'TA'),
+          logoB: m.teamBObj?.logo || buildTeamAvatar(m.teamB, 'b9770e', 'TB'),
           scoreA: m.scoreA || '0/0',
           oversA: m.oversA || '0.0 Ov',
           scoreB: m.scoreB || '-/-',
@@ -161,143 +139,108 @@ export default function MatchesScreen() {
         };
       });
 
-    // 2. Base fixtures enriched with distance and situation
-    const seededLive = baseLiveFixtures.map((m) => {
-      const coords = resolveVenueCoordinates(m.venue);
-      const dist = calculateHaversineDistance(userLocation.lat, userLocation.lon, coords.lat, coords.lon);
-      const situation = calculateMatchSituation(m);
-      const isInactive = isMatchScoringInactive(m);
-
-      return {
-        ...m,
-        distance: dist,
-        coordinates: coords,
-        situation,
-        isScoringInactive: isInactive,
-        matchData: m,
-      };
-    });
-
-    const combined = [...contextLive, ...seededLive];
-
     // Filter by selected radius (distance <= selectedRadius)
-    const withinRadius = combined.filter((m) => m.distance !== null && m.distance <= selectedRadius);
+    const withinRadius = contextLive.filter((m) => m.distance !== null && m.distance <= selectedRadius);
+
+    const hasFollowedXIPlayer = (match) => {
+      const allXI = [...(match?.playingXI_A || []), ...(match?.playingXI_B || [])];
+      return allXI.some((p) => {
+        const pid = p?.id || p?.playerUid || p?.uid;
+        return pid ? isPlayerFollowed(pid) : false;
+      });
+    };
 
     // Intelligent Sorting:
     // 1. Matches involving followed players
     // 2. Matches involving followed teams
     // 3. Closest matches (ascending distance)
-    // 4. Recently active matches
     withinRadius.sort((a, b) => {
       const aFollowedTeam = isTeamFollowed(a.teamA) || isTeamFollowed(a.teamB);
       const bFollowedTeam = isTeamFollowed(b.teamA) || isTeamFollowed(b.teamB);
 
-      // Check followed players (e.g. Arjun, Rahul)
-      const aHasFollowedPlayer = isPlayerFollowed('usr_arjun123') || isPlayerFollowed('usr_rahul123');
-      const bHasFollowedPlayer = false;
+      const aHasFollowedPlayer = hasFollowedXIPlayer(a.matchData);
+      const bHasFollowedPlayer = hasFollowedXIPlayer(b.matchData);
 
       let scoreA = (aHasFollowedPlayer ? 1000 : 0) + (aFollowedTeam ? 500 : 0) + (isMatchFollowed(a.id) ? 200 : 0);
       let scoreB = (bHasFollowedPlayer ? 1000 : 0) + (bFollowedTeam ? 500 : 0) + (isMatchFollowed(b.id) ? 200 : 0);
 
       if (scoreA !== scoreB) return scoreB - scoreA;
-      // Closest match first
       return (a.distance || 0) - (b.distance || 0);
     });
 
     return withinRadius;
-  }, [matches, baseLiveFixtures, userLocation, selectedRadius, followTick]);
+  }, [matches, userLocation, selectedRadius, followTick]);
 
-  // Section B: Starting Soon fixtures
+  // Section B: Starting Soon fixtures (derived from upcoming real matches within radius)
   const startingSoonMatches = useMemo(() => {
-    const rawUpcoming = [
-      {
-        id: 'ss1',
-        teamA: 'Titans CC',
-        teamB: 'Challengers',
-        venue: 'Sunrise Cricket Ground, Gachibowli',
-        startsInText: 'Starts in 18 minutes',
-        time: '4:00 PM',
-        format: 'T20',
-      },
-      {
-        id: 'ss2',
-        teamA: 'Warriors XI',
-        teamB: 'Strikers',
-        venue: 'Hoopp Turf & Cricket Arena, Kondapur',
-        startsInText: 'Starts in 35 minutes',
-        time: '4:30 PM',
-        format: 'T10 Turf',
-      },
-      {
-        id: 'ss3',
-        teamA: 'Falcons CC',
-        teamB: 'Royal Kings',
-        venue: 'Gymkhana Ground, Secunderabad',
-        startsInText: 'Starts in 50 minutes',
-        time: '5:00 PM',
-        format: 'T20',
-      },
-    ];
-
-    return rawUpcoming
+    return (matches || [])
+      .filter((m) => m && isUpcomingMatchStatus(m.dbStatus || m.status))
       .map((m) => {
-        const coords = resolveVenueCoordinates(m.venue);
+        const venue = m.venue || 'Local Ground';
+        const coords = resolveVenueCoordinates(venue);
         const dist = calculateHaversineDistance(userLocation.lat, userLocation.lon, coords.lat, coords.lon);
         return {
-          ...m,
+          id: m.id,
+          teamA: m.teamA || 'Team A',
+          teamB: m.teamB || 'Team B',
+          venue,
+          startsInText: m.date ? `${m.date}${m.time ? ` • ${m.time}` : ''}` : 'Scheduled',
+          time: m.time || 'TBD',
+          format: m.format || 'T20',
           distance: dist,
           coordinates: coords,
+          matchData: m,
         };
       })
       .filter((m) => m.distance !== null && m.distance <= selectedRadius)
       .sort((a, b) => (a.distance || 0) - (b.distance || 0));
-  }, [userLocation, selectedRadius]);
+  }, [matches, userLocation, selectedRadius]);
 
-  // Section C: People You Follow Are Playing (surfaced when relevant data exists)
+  // Section C: People You Follow Are Playing (derived from live/upcoming real match lineups)
   const followedPlayersPlaying = useMemo(() => {
-    const followedList = [
-      {
-        id: 'usr_arjun123',
-        name: 'Arjun Sharma',
-        role: 'All Rounder',
-        teamName: 'Warriors XI',
-        venue: 'Sunrise Cricket Ground, Gachibowli',
-        isLive: true,
-        matchId: 'l1',
-        avatar: 'https://ui-avatars.com/api/?name=Arjun&background=1e3a29&color=23c55e',
-      },
-      {
-        id: 'usr_rahul123',
-        name: 'Rahul Kumar',
-        role: 'Batter',
-        teamName: 'Falcons CC',
-        venue: 'Sunrise Cricket Ground, Gachibowli',
-        isLive: true,
-        matchId: 'l1',
-        avatar: 'https://ui-avatars.com/api/?name=Rahul+Kumar&background=1e3a29&color=23c55e',
-      },
-      {
-        id: 'usr_kiran_p',
-        name: 'Kiran Patel',
-        role: 'Batter',
-        teamName: 'Titans CC',
-        venue: 'Sunrise Cricket Ground, Gachibowli',
-        isLive: false,
-        startsInText: 'Starting in 18 min',
-        matchId: 'ss1',
-        avatar: 'https://ui-avatars.com/api/?name=Kiran+Patel&background=1e3a29&color=23c55e',
-      },
-    ];
+    const activeMatches = (matches || []).filter((m) => {
+      const s = m?.dbStatus || m?.status;
+      return m && (isLiveMatchStatus(s) || isUpcomingMatchStatus(s));
+    });
+    const results = [];
+    const seenKeys = new Set();
 
-    return followedList
-      .filter((p) => isPlayerFollowed(p.id))
-      .map((p) => {
-        const coords = resolveVenueCoordinates(p.venue);
-        const dist = calculateHaversineDistance(userLocation.lat, userLocation.lon, coords.lat, coords.lon);
-        return { ...p, distance: dist, coordinates: coords };
-      })
-      .filter((p) => p.distance !== null && p.distance <= selectedRadius);
-  }, [userLocation, selectedRadius, followTick]);
+    activeMatches.forEach((m) => {
+      const isLive = isLiveMatchStatus(m.dbStatus || m.status);
+      const venue = m.venue || 'Local Ground';
+      const coords = resolveVenueCoordinates(venue);
+      const dist = calculateHaversineDistance(userLocation.lat, userLocation.lon, coords.lat, coords.lon);
+      if (dist === null || dist > selectedRadius) return;
+
+      const scanSquad = (squad, teamName) => {
+        (squad || []).forEach((p) => {
+          const pid = p?.id || p?.playerUid || p?.uid;
+          if (!pid || !isPlayerFollowed(pid)) return;
+          const key = `${m.id}_${pid}`;
+          if (seenKeys.has(key)) return;
+          seenKeys.add(key);
+          results.push({
+            id: key,
+            name: p.name || 'Player',
+            role: p.role || 'Player',
+            teamName: teamName || 'Team',
+            venue,
+            isLive,
+            startsInText: isLive ? 'LIVE' : m.date || 'Scheduled',
+            matchId: m.id,
+            avatar: p.avatar || buildTeamAvatar(p.name, '1e3a29', 'PL'),
+            distance: dist,
+            coordinates: coords,
+          });
+        });
+      };
+
+      scanSquad(m.playingXI_A, m.teamA);
+      scanSquad(m.playingXI_B, m.teamB);
+    });
+
+    return results;
+  }, [matches, userLocation, selectedRadius, followTick]);
 
   // Section D: Looking for Players (connected to team ecosystem)
   const recruitingTeams = useMemo(() => {
@@ -318,12 +261,58 @@ export default function MatchesScreen() {
   }, [userLocation, selectedRadius]);
 
   // ==========================================
-  // COMPLETED MATCHES & OTHER TABS
+  // COMPLETED, UPCOMING & MY MATCHES FROM CONTEXT / SUPABASE
   // ==========================================
+  const isUserMatchScorer = useCallback(
+    (m) => {
+      if (!m || !currentUserId) return false;
+      return Boolean(
+        m.createdBy === currentUserId ||
+          m.creatorId === currentUserId ||
+          m.ownerId === currentUserId ||
+          m.scorerId === currentUserId ||
+          (Array.isArray(m.scorers) &&
+            (m.scorers.includes(currentUserId) ||
+              (currentUserPlayerUid && m.scorers.includes(currentUserPlayerUid))))
+      );
+    },
+    [currentUserId, currentUserPlayerUid]
+  );
+
+  const contextUpcoming = useMemo(
+    () =>
+      (matches || [])
+        .filter((m) => m && isUpcomingMatchStatus(m.dbStatus || m.status))
+        .map((m) => {
+          const teamAInitials = (m.teamA || 'TA').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+          const teamBInitials = (m.teamB || 'TB').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+          return {
+            id: m.id,
+            dateLabel: m.date || 'SCHEDULED',
+            time: m.time || 'TBD',
+            teamA: m.teamA || 'Team A',
+            teamB: m.teamB || 'Team B',
+            logoA: m.teamAObj?.logo || `https://ui-avatars.com/api/?name=${encodeURIComponent(teamAInitials)}&background=1e3a29&color=fff`,
+            logoB: m.teamBObj?.logo || `https://ui-avatars.com/api/?name=${encodeURIComponent(teamBInitials)}&background=b9770e&color=fff`,
+            league: `${m.format || 'T20'} • ${(m.dbStatus || m.status || 'SCHEDULED').toUpperCase()}`,
+            venue: m.venue || 'Local Ground',
+            isRealMatch: true,
+            canManage: isUserMatchScorer(m),
+            matchData: m,
+          };
+        }),
+    [matches, isUserMatchScorer]
+  );
+
   const contextCompleted = (matches || [])
-    .filter((m) => m && m.status === 'Completed')
+    .filter((m) => {
+      const s = String(m?.dbStatus || m?.status || '').toLowerCase();
+      return m && (s === 'completed' || s === 'abandoned' || s === 'cancelled');
+    })
     .map((m) => {
-      const isSO = Boolean(
+      const lowerStatus = String(m.dbStatus || m.status || '').toLowerCase();
+      const isAbandonedOrCancelled = lowerStatus === 'abandoned' || lowerStatus === 'cancelled';
+      const isSO = !isAbandonedOrCancelled && Boolean(
         m.margin === 'Super Over' ||
         m.isSuperOver ||
         (Array.isArray(m.superOvers) && m.superOvers.length > 0) ||
@@ -351,7 +340,7 @@ export default function MatchesScreen() {
 
       return {
         id: m.id,
-        league: `${m.format || 'T20'} • COMPLETED`,
+        league: `${m.format || 'T20'} • ${lowerStatus.toUpperCase()}`,
         date: m.date || 'Today',
         teamA: m.teamA,
         teamB: m.teamB,
@@ -361,10 +350,15 @@ export default function MatchesScreen() {
         oversA: m.oversA || '0.0 Ov',
         scoreB: m.scoreB || '0/0',
         oversB: m.oversB || '0.0 Ov',
-        winner: m.winner || null,
+        winner:
+          lowerStatus === 'abandoned'
+            ? 'Match Abandoned'
+            : lowerStatus === 'cancelled'
+            ? 'Match Cancelled'
+            : m.winner || null,
         margin: m.margin || '',
         result: m.result || (isSO ? 'TIED' : m.winner ? 'WIN' : 'TIED'),
-        resultText: m.resultText || '',
+        resultText: m.resultText || m.statusReason || '',
         isSuperOver: isSO,
         superOvers: m.superOvers || [],
         superOverScores,
@@ -373,144 +367,130 @@ export default function MatchesScreen() {
       };
     });
 
-  const upcomingMatches = [
-    { id: 'u1', dateLabel: 'TOMORROW', time: '4:00 PM', teamA: 'Falcons CC', teamB: 'Titans XI', logoA: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff', logoB: 'https://ui-avatars.com/api/?name=TX&background=4a235a&color=fff', league: 'Kurukshetra League • T20', venue: 'Rajiv Cricket Ground, Hyderabad' },
-    { id: 'u2', dateLabel: 'MAY 18, 2025', time: '6:00 PM', teamA: 'Tigers XI', teamB: 'Kings CC', logoA: 'https://ui-avatars.com/api/?name=TX&background=e67e22&color=fff', logoB: 'https://ui-avatars.com/api/?name=KC&background=c0392b&color=fff', league: 'City Premier League • T20', venue: 'Greenfield Stadium, Bengaluru' },
-    { id: 'u3', dateLabel: 'MAY 20, 2025', time: '10:30 AM', teamA: 'Royals CC', teamB: 'Strikers XI', logoA: 'https://ui-avatars.com/api/?name=RC&background=9a7d0a&color=fff', logoB: 'https://ui-avatars.com/api/?name=SX&background=c0392b&color=fff', league: 'City Premier League • T20', venue: 'M Chinnaswamy Stadium, Bengaluru' },
-  ];
+  const followingMatches = useMemo(() => {
+    return (matches || [])
+      .filter(
+        (m) =>
+          m &&
+          (isMatchFollowed(m.id) ||
+            isTeamFollowed(m.teamA) ||
+            isTeamFollowed(m.teamB) ||
+            isTeamFollowed(m.teamAId) ||
+            isTeamFollowed(m.teamBId))
+      )
+      .map((m) => {
+        const rawStatus = m.dbStatus || m.status;
+        const type = isLiveMatchStatus(rawStatus)
+          ? 'LIVE'
+          : isUpcomingMatchStatus(rawStatus)
+          ? 'UPCOMING'
+          : 'COMPLETED';
+        return {
+          ...m,
+          type,
+          league: `${m.format || 'T20'} • ${(m.type || rawStatus || 'MATCH').toUpperCase()}`,
+          logoA: m.teamAObj?.logo || buildTeamAvatar(m.teamA, '1e3a29', 'TA'),
+          logoB: m.teamBObj?.logo || buildTeamAvatar(m.teamB, 'b9770e', 'TB'),
+          scoreA: m.scoreA || '0/0',
+          oversA: m.oversA || '0.0 Ov',
+          scoreB: m.scoreB || '-/-',
+          oversB: m.oversB || 'Yet to bat',
+          status: m.resultText || m.statusReason || `${m.teamA || 'Team A'} vs ${m.teamB || 'Team B'}`,
+          date: m.date || 'Scheduled',
+          time: m.time || 'TBD',
+          venue: m.venue || 'Local Ground',
+          matchData: m,
+        };
+      });
+  }, [matches, followTick]);
 
-  const followingMatches = [
-    { id: 'f1', type: 'LIVE', league: 'KURUKSHETRA LEAGUE • T20', teamA: 'Falcons CC', teamB: 'Warriors XI', logoA: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff', logoB: 'https://ui-avatars.com/api/?name=WX&background=333&color=fff', scoreA: '186/7', oversA: '32.3 Ov', scoreB: '152/4', oversB: '30.1 Ov', status: 'Falcons CC elected to bat', venue: 'Rajiv Cricket Ground, Hyderabad' },
-    { id: 'f2', type: 'UPCOMING', league: 'CITY PREMIER LEAGUE • T20', teamA: 'Tigers XI', teamB: 'Titans XI', logoA: 'https://ui-avatars.com/api/?name=TX&background=e67e22&color=fff', logoB: 'https://ui-avatars.com/api/?name=TX&background=4a235a&color=fff', date: 'Tomorrow', time: '4:00 PM', venue: 'Rajiv Cricket Ground, Hyderabad' },
-    { id: 'f3', type: 'COMPLETED', league: 'CITY PREMIER LEAGUE • T20', teamA: 'Royals CC', teamB: 'Kings CC', logoA: 'https://ui-avatars.com/api/?name=RC&background=9a7d0a&color=fff', logoB: 'https://ui-avatars.com/api/?name=KC&background=c0392b&color=fff', scoreA: '168/8', oversA: '20.0 Ov', scoreB: '140/10', oversB: '18.3 Ov', status: 'Royals CC won by 28 runs', venue: 'Greenfield Stadium, Bengaluru' },
-  ];
+  const playingMatches = useMemo(() => {
+    return (matches || [])
+      .filter((m) => {
+        if (!m) return false;
+        const rawStatus = m.dbStatus || m.status;
+        if (!isLiveMatchStatus(rawStatus) && !isUpcomingMatchStatus(rawStatus)) return false;
+        return (
+          hasPlayerInXI(m.playingXI_A, currentUserId, currentUserPlayerUid) ||
+          hasPlayerInXI(m.playingXI_B, currentUserId, currentUserPlayerUid)
+        );
+      })
+      .map((m) => {
+        const isLiveM = isLiveMatchStatus(m.dbStatus || m.status);
+        return {
+          ...m,
+          type: isLiveM ? 'LIVE NOW' : 'UPCOMING',
+          league: `${m.format || 'T20'} • ${(m.type || 'MATCH').toUpperCase()}`,
+          logoA: m.teamAObj?.logo || buildTeamAvatar(m.teamA, '1e3a29', 'TA'),
+          logoB: m.teamBObj?.logo || buildTeamAvatar(m.teamB, 'b9770e', 'TB'),
+          scoreA: m.scoreA || '0/0',
+          oversA: m.oversA || '0.0 Ov',
+          scoreB: m.scoreB || '-/-',
+          oversB: m.oversB || 'Yet to bat',
+          status: m.resultText || `${m.teamA || 'Team A'} vs ${m.teamB || 'Team B'}`,
+          date: m.date || 'Scheduled',
+          time: m.time || 'TBD',
+          venue: m.venue || 'Local Ground',
+          roleTitle: 'Player',
+          roleColor: isLiveM ? colors.primary : colors.upcoming,
+          roleNumber: null,
+          roleDesc: 'Playing\nXI',
+          isPlayer: false,
+          matchData: m,
+        };
+      });
+  }, [matches, currentUserId, currentUserPlayerUid, colors.primary, colors.upcoming]);
 
-  const completedMatches = [
-    {
-      id: 'c1',
-      league: 'KURUKSHETRA LEAGUE • T20',
-      date: 'Yesterday',
-      teamA: 'Falcons CC',
-      teamB: 'Warriors XI',
-      logoA: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=WX&background=333&color=fff',
-      scoreA: '186/7',
-      oversA: '20.0 Ov',
-      scoreB: '152/9',
-      oversB: '20.0 Ov',
-      winner: 'Falcons CC won',
-      margin: 'by 34 runs',
-      venue: 'Rajiv Cricket Ground, Hyderabad',
-    },
-    {
-      id: 'c2',
-      league: 'PRACTICE MATCH • T20',
-      date: 'Today',
-      teamA: 'Bhaiengers',
-      teamB: 'Falcons CC',
-      logoA: 'https://ui-avatars.com/api/?name=BH&background=1e3a29&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=FC&background=333&color=fff',
-      scoreA: '11/0',
-      oversA: '1.0 Ov',
-      scoreB: '9/0',
-      oversB: '1.0 Ov',
-      winner: 'Bhaiengers won',
-      margin: 'by 2 runs',
-      venue: 'Rajiv Cricket Ground, Hyderabad',
-    },
-    {
-      id: 'c3',
-      league: 'CUSTOM • COMPLETED',
-      date: '18 May 2026',
-      teamA: 'Warriors XI',
-      teamB: 'Falcons CC',
-      logoA: 'https://ui-avatars.com/api/?name=WX&background=b9770e&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff',
-      scoreA: '36/0',
-      oversA: '1.0 Ov',
-      scoreB: '36/0',
-      oversB: '1.0 Ov',
-      isSuperOver: true,
-      result: 'TIED',
-      winner: 'Warriors XI',
-      margin: 'Super Over',
-      resultText: 'Warriors XI won via Super Over',
-      superOverScores: {
-        team1: 'Warriors XI',
-        score1: '7/0',
-        team2: 'Falcons CC',
-        score2: '6/0',
-      },
-      venue: 'Rajiv Cricket Ground, Hyderabad',
-    },
-    {
-      id: 'c4',
-      league: 'CITY PREMIER LEAGUE • T20',
-      date: '19 May 2026',
-      teamA: 'Bhaiengers',
-      teamB: 'Warriors XI',
-      logoA: 'https://ui-avatars.com/api/?name=BH&background=1e3a29&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=WX&background=b9770e&color=fff',
-      scoreA: '67/0',
-      oversA: '1.0 Ov',
-      scoreB: '67/0',
-      oversB: '1.0 Ov',
-      isSuperOver: true,
-      result: 'TIED',
-      winner: 'Warriors XI',
-      margin: 'Super Over',
-      resultText: 'Warriors XI won via Super Over',
-      venue: 'Rajiv Cricket Ground, Hyderabad',
-    },
-    {
-      id: 'c5',
-      league: 'CITY PREMIER LEAGUE • T20',
-      date: 'May 23, 2025',
-      teamA: 'Tigers XI',
-      teamB: 'Kings CC',
-      logoA: 'https://ui-avatars.com/api/?name=TX&background=e67e22&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=KC&background=c0392b&color=fff',
-      scoreA: '198/6',
-      oversA: '20.0 Ov',
-      scoreB: '195/8',
-      oversB: '20.0 Ov',
-      winner: 'Tigers XI won',
-      margin: 'by 6 wickets',
-      venue: 'Greenfield Stadium, Bengaluru',
-    },
-  ];
+  const organizingMatches = useMemo(() => {
+    if (!currentUserId) return [];
+    return (matches || [])
+      .filter((m) => {
+        if (!m) return false;
+        const rawStatus = m.dbStatus || m.status;
+        if (!isLiveMatchStatus(rawStatus) && !isUpcomingMatchStatus(rawStatus)) return false;
+        return m.createdBy === currentUserId || m.creatorId === currentUserId || m.ownerId === currentUserId;
+      })
+      .map((m) => {
+        const isLiveM = isLiveMatchStatus(m.dbStatus || m.status);
+        return {
+          ...m,
+          type: isLiveM ? 'LIVE' : 'UPCOMING',
+          league: `${m.format || 'T20'} • ${(m.type || 'MATCH').toUpperCase()}`,
+          logoA: m.teamAObj?.logo || buildTeamAvatar(m.teamA, '1e3a29', 'TA'),
+          logoB: m.teamBObj?.logo || buildTeamAvatar(m.teamB, 'b9770e', 'TB'),
+          date: m.date || 'Scheduled',
+          time: m.time || 'TBD',
+          venue: m.venue || 'Local Ground',
+          rolePillText: 'ORGANIZER',
+          rolePillIcon: 'account-tie',
+        };
+      });
+  }, [matches, currentUserId]);
 
-  const playingMatches = [
-    { id: 'p1', type: 'LIVE NOW', league: 'KURUKSHETRA LEAGUE • T20', teamA: 'Falcons CC', teamB: 'Warriors XI', logoA: 'https://ui-avatars.com/api/?name=FC&background=1e3a29&color=fff', logoB: 'https://ui-avatars.com/api/?name=WX&background=333&color=fff', scoreA: '186/7', oversA: '32.3 Ov', scoreB: '152/4', oversB: '30.1 Ov', status: 'Falcons CC elected to bat', venue: 'Rajiv Cricket Ground, Hyderabad', roleTitle: 'Player', roleColor: colors.primary, roleNumber: '17', roleDesc: 'Top Order\nBatsman', isPlayer: true },
-    { id: 'p2', type: 'UPCOMING', league: 'CITY PREMIER LEAGUE • T20', teamA: 'Tigers XI', teamB: 'Titans XI', logoA: 'https://ui-avatars.com/api/?name=TX&background=e67e22&color=fff', logoB: 'https://ui-avatars.com/api/?name=TX&background=4a235a&color=fff', date: 'May 26, 2025', time: '4:00 PM', venue: 'Rajiv Cricket Ground, Hyderabad', roleTitle: 'Player', roleColor: colors.upcoming, roleNumber: '8', roleDesc: 'Middle Order\nBatsman', isPlayer: true },
-    { id: 'p3', type: 'UPCOMING', league: 'DELHI PREMIER LEAGUE • ODI', teamA: 'Eagles CC', teamB: 'Strikers XI', logoA: 'https://ui-avatars.com/api/?name=EC&background=2c3e50&color=fff', logoB: 'https://ui-avatars.com/api/?name=SX&background=c0392b&color=fff', date: 'May 30, 2025', time: '10:00 AM', venue: 'Arun Jaitley Stadium, Delhi', roleTitle: 'Team Member', roleColor: colors.teamMember, roleNumber: null, roleDesc: 'Squad\nMember', isPlayer: false },
-  ];
-
-  const organizingMatches = [
-    { id: 'o1', type: 'UPCOMING', league: 'Kurukshetra League • T20', teamA: 'Royals CC', teamB: 'Panthers CC', logoA: 'https://ui-avatars.com/api/?name=RC&background=9a7d0a&color=fff', logoB: 'https://ui-avatars.com/api/?name=PC&background=2c3e50&color=fff', date: 'May 30, 2025', time: '3:30 PM', venue: 'Kurukshetra Sports Complex', rolePillText: 'ORGANIZER', rolePillIcon: 'account-tie' },
-  ];
-
-  const scoringMatches = [
-    {
-      id: 's1',
-      type: 'LIVE',
-      league: 'City Premier League • T20',
-      teamA: 'Lions CC',
-      teamB: 'Kings CC',
-      logoA: 'https://ui-avatars.com/api/?name=LC&background=b9770e&color=fff',
-      logoB: 'https://ui-avatars.com/api/?name=KC&background=c0392b&color=fff',
-      scoreA: '98/2',
-      oversA: '11.4 Ov',
-      scoreB: '-/-',
-      oversB: 'Yet to bat',
-      status: null,
-      venue: 'Greenfield Stadium, Bengaluru',
-      rolePillText: 'SCORER',
-      rolePillIcon: 'pencil',
-      scorerId: 'usr_arjun123',
-      scorers: ['usr_arjun123', 'SP-7K4M-92QX', 'player-001'],
-    },
-  ];
+  const scoringMatches = useMemo(() => {
+    return (matches || [])
+      .filter(
+        (m) =>
+          m &&
+          isUserMatchScorer(m) &&
+          (isLiveMatchStatus(m.dbStatus || m.status) || isUpcomingMatchStatus(m.dbStatus || m.status))
+      )
+      .map((m) => {
+        const isLiveM = isLiveMatchStatus(m.dbStatus || m.status);
+        return {
+          ...m,
+          type: isLiveM ? 'LIVE' : 'UPCOMING',
+          league: `${m.format || 'T20'} • ${(m.type || 'MATCH').toUpperCase()}`,
+          logoA: m.teamAObj?.logo || buildTeamAvatar(m.teamA, '1e3a29', 'TA'),
+          logoB: m.teamBObj?.logo || buildTeamAvatar(m.teamB, 'b9770e', 'TB'),
+          date: m.date || 'Scheduled',
+          time: m.time || 'TBD',
+          venue: m.venue || 'Local Ground',
+          rolePillText: 'SCORER',
+          rolePillIcon: 'pencil',
+        };
+      });
+  }, [matches, isUserMatchScorer]);
 
   // ==========================================
   // SECTION HEADERS
@@ -815,6 +795,45 @@ export default function MatchesScreen() {
   // ==========================================
   // EXISTING TAB CARDS (PRESERVED INTACT)
   // ==========================================
+  const handleStartScheduledMatch = async (matchItem) => {
+    const raw = matchItem?.matchData;
+    if (!raw?.id) return;
+    try {
+      const updated = await transitionMatchStatus(raw.id, 'live');
+      const targetMatch = updated || { ...raw, status: 'Live', dbStatus: 'live', isFreshMatch: true };
+      setActiveMatch?.(targetMatch);
+      navigation.navigate('LiveScoring', { matchData: targetMatch, isScorer: true });
+    } catch (err) {
+      Alert.alert('Cannot Start Match', err?.message || 'Unable to transition match to Live.');
+    }
+  };
+
+  const handleCancelScheduledMatch = (matchItem) => {
+    const raw = matchItem?.matchData;
+    if (!raw?.id) return;
+    Alert.alert(
+      'Cancel Match',
+      `Cancel ${matchItem.teamA} vs ${matchItem.teamB}?`,
+      [
+        { text: 'Keep Match', style: 'cancel' },
+        {
+          text: 'Cancel Match',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await transitionMatchStatus(raw.id, 'cancelled', {
+                statusReason: 'Cancelled by match organizer',
+                resultText: 'Match Cancelled',
+              });
+            } catch (err) {
+              Alert.alert('Error', err?.message || 'Unable to cancel match.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const UpcomingCard = ({ match }) => (
     <View className="bg-[#121212] border border-[#222222] rounded-xl mb-4 p-4">
       <View className="flex-row items-center mb-4">
@@ -855,10 +874,27 @@ export default function MatchesScreen() {
             </Text>
           </View>
         </View>
-        <TouchableOpacity className="flex-row items-center border border-[#23c55e] px-3 py-[6px] rounded-md bg-transparent">
-          <Feather name="plus" size={12} color="#23c55e" />
-          <Text className="text-[#23c55e] text-[11px] font-bold ml-1">Follow</Text>
-        </TouchableOpacity>
+        {match.canManage ? (
+          <View className="flex-row items-center">
+            <TouchableOpacity
+              onPress={() => handleCancelScheduledMatch(match)}
+              className="border border-[#e74c3c]/50 px-2.5 py-[6px] rounded-md mr-2"
+            >
+              <Text className="text-[#e74c3c] text-[11px] font-bold">Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => handleStartScheduledMatch(match)}
+              className="bg-[#23c55e] px-3 py-[6px] rounded-md"
+            >
+              <Text className="text-black text-[11px] font-bold">Start Match</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity className="flex-row items-center border border-[#23c55e] px-3 py-[6px] rounded-md bg-transparent">
+            <Feather name="plus" size={12} color="#23c55e" />
+            <Text className="text-[#23c55e] text-[11px] font-bold ml-1">Follow</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
@@ -1444,7 +1480,13 @@ export default function MatchesScreen() {
       )}
 
       {/* Main Tab Content */}
-      <ScrollView contentContainerClassName="pb-[100px] px-4 pt-4" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerClassName="pb-[100px] px-4 pt-4"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor="#23c55e" />
+        }
+      >
         {/* --- LIVE TAB --- */}
         {activeTab === 'LIVE' && (
           <View>
@@ -1548,9 +1590,17 @@ export default function MatchesScreen() {
         {activeTab === 'UPCOMING' && (
           <View>
             <SectionHeader icon="calendar-month-outline" title="UPCOMING MATCHES" iconColor="#23c55e" />
-            {upcomingMatches.map((m) => (
-              <UpcomingCard key={m.id} match={m} />
-            ))}
+            {contextUpcoming.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-6 items-center">
+                <MaterialCommunityIcons name="calendar-blank-outline" size={34} color="#555555" />
+                <Text className="text-white text-sm font-bold mt-2">No upcoming matches</Text>
+                <Text className="text-[#888888] text-xs text-center mt-1">
+                  Scheduled matches will appear here once created.
+                </Text>
+              </View>
+            ) : (
+              contextUpcoming.map((m) => <UpcomingCard key={m.id} match={m} />)
+            )}
           </View>
         )}
 
@@ -1562,9 +1612,17 @@ export default function MatchesScreen() {
               title="FOLLOWING MATCHES"
               subtitle="Matches you follow across all categories"
             />
-            {followingMatches.map((m) => (
-              <FollowingCard key={m.id} match={m} />
-            ))}
+            {followingMatches.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-6 items-center">
+                <MaterialCommunityIcons name="star-outline" size={34} color="#555555" />
+                <Text className="text-white text-sm font-bold mt-2">No followed matches yet</Text>
+                <Text className="text-[#888888] text-xs text-center mt-1">
+                  Follow a live or upcoming match or team to track updates here.
+                </Text>
+              </View>
+            ) : (
+              followingMatches.map((m) => <FollowingCard key={m.id} match={m} />)
+            )}
           </View>
         )}
 
@@ -1576,9 +1634,17 @@ export default function MatchesScreen() {
               title="COMPLETED MATCHES"
               subtitle="Past results and completed fixtures"
             />
-            {[...contextCompleted, ...completedMatches].map((m) => (
-              <CompletedCard key={m.id} match={m} />
-            ))}
+            {contextCompleted.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-6 items-center">
+                <MaterialCommunityIcons name="trophy-outline" size={34} color="#555555" />
+                <Text className="text-white text-sm font-bold mt-2">No completed matches yet</Text>
+                <Text className="text-[#888888] text-xs text-center mt-1">
+                  Finished, abandoned, and cancelled matches will appear here.
+                </Text>
+              </View>
+            ) : (
+              contextCompleted.map((m) => <CompletedCard key={m.id} match={m} />)
+            )}
           </View>
         )}
 
@@ -1599,9 +1665,15 @@ export default function MatchesScreen() {
               </TouchableOpacity>
             </View>
 
-            {playingMatches.map((m) => (
-              <MyMatchesSidebarCard key={m.id} match={m} />
-            ))}
+            {playingMatches.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-4 mb-4 items-center">
+                <Text className="text-[#888888] text-xs text-center">
+                  You are not listed in Playing XI for any live or upcoming matches yet.
+                </Text>
+              </View>
+            ) : (
+              playingMatches.map((m) => <MyMatchesSidebarCard key={m.id} match={m} />)
+            )}
 
             <View className="mt-3 mb-4">
               <View className="flex-row items-center">
@@ -1613,9 +1685,13 @@ export default function MatchesScreen() {
               <Text className="text-[#888888] text-[11px] mt-1">Matches you are organizing or managing</Text>
             </View>
 
-            {organizingMatches.map((m) => (
-              <MyMatchesRoleCard key={m.id} match={m} />
-            ))}
+            {organizingMatches.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-4 mb-4 items-center">
+                <Text className="text-[#888888] text-xs text-center">No matches you are organizing right now.</Text>
+              </View>
+            ) : (
+              organizingMatches.map((m) => <MyMatchesRoleCard key={m.id} match={m} />)
+            )}
 
             <View className="mt-3 mb-4">
               <View className="flex-row items-center">
@@ -1627,9 +1703,13 @@ export default function MatchesScreen() {
               <Text className="text-[#888888] text-[11px] mt-1">Matches where you are scoring</Text>
             </View>
 
-            {scoringMatches.map((m) => (
-              <MyMatchesRoleCard key={m.id} match={m} />
-            ))}
+            {scoringMatches.length === 0 ? (
+              <View className="bg-[#121212] border border-[#222222] rounded-2xl p-4 mb-4 items-center">
+                <Text className="text-[#888888] text-xs text-center">No matches assigned to you for scoring.</Text>
+              </View>
+            ) : (
+              scoringMatches.map((m) => <MyMatchesRoleCard key={m.id} match={m} />)
+            )}
           </View>
         )}
       </ScrollView>

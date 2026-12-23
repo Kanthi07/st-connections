@@ -20,6 +20,7 @@ import TournamentWizardScreen from './src/features/tournaments/TournamentWizardS
 import TournamentDetailScreen from './src/features/tournaments/TournamentDetailScreen';
 import MyTournamentsScreen from './src/features/tournaments/MyTournamentsScreen';
 import MyTeamsScreen from './src/features/teams/MyTeamsScreen';
+import TeamDetailScreen from './src/features/teams/TeamDetailScreen';
 
 import { useAuthStore } from './src/state/stores/authStore';
 import { isSupabaseConfigured, supabase } from './src/api/supabase';
@@ -52,6 +53,11 @@ function AppNavigator() {
       />
       <Stack.Screen name="MyTournaments" component={MyTournamentsScreen} />
       <Stack.Screen name="MyTeams" component={MyTeamsScreen} />
+      <Stack.Screen
+        name="TeamDetail"
+        component={TeamDetailScreen}
+        getId={({ params }) => params?.teamId || params?.initialTeam?.id || 'team_detail'}
+      />
     </Stack.Navigator>
   );
 }
